@@ -12,28 +12,31 @@ var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(o => o.ServiceName = "MkRgbHardware");
 var sidIndex = Array.IndexOf(args, "--owner-sid");
 var ownerSid = sidIndex >= 0 && args.Length > sidIndex + 1 ? args[sidIndex + 1] : WindowsIdentity.GetCurrent().User!.Value;
-builder.Services.AddSingleton(new Owner(ownerSid));
+// --check <folder>: a harmless second copy for tests. Own pipe, own folder, and it can never change a fan.
+var check = Array.IndexOf(args, "--check") is >= 0 and var i && i + 1 < args.Length ? Path.GetFullPath(args[i + 1]) : null;
+if (check != null) { Paths.MachineData = check; PipeClient.Name += ".check"; }
+builder.Services.AddSingleton(new Owner(ownerSid, check != null));
 builder.Services.AddHostedService<HardwareService>();
 await builder.Build().RunAsync();
-record Owner(string Sid);
+record Owner(string Sid, bool ReadOnly);
 
 sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : BackgroundService
 {
+    void SetDuty(string id, double duty) { if (owner.ReadOnly) throw new InvalidOperationException("Fans cannot be changed in check mode."); sensors.SetDuty(id, duty); }
+    void RestoreFan(string id) { if (!owner.ReadOnly) sensors.Restore(id); }
+    void RestoreAll() { if (!owner.ReadOnly) sensors.RestoreAll(); }
     readonly HardwareHub sensors = new(AppContext.BaseDirectory); readonly CoolingEngine cooling = new(); readonly SemaphoreSlim gate = new(1);
     readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task> handlers = new(); int nextHandler;
     HardwareSnapshot snapshot = new([], [], [], [], DateTimeOffset.UtcNow);
     List<FanPolicy> policies = []; Dictionary<string, CalibrationResult> calibrated = [];
     readonly OpenRgbBackend rgb = new(Path.Combine(AppContext.BaseDirectory, "OpenRGB", "OpenRGB.exe"), Path.Combine(Paths.MachineData, "OpenRGB"));
+    long watchedUntil;
     string? calibrationChannel; string? configurationFault; string? coolingFault;
     string PoliciesPath => Path.Combine(Paths.MachineData, "cooling.json");
     protected override async Task ExecuteAsync(CancellationToken token)
     {
         Directory.CreateDirectory(Paths.MachineData);
-        var directorySecurity = new DirectorySecurity();
-        directorySecurity.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { "S-1-5-18", "S-1-5-32-544" })
-            directorySecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(Paths.MachineData).SetAccessControl(directorySecurity);
+        if (!owner.ReadOnly) ProtectFolder();
         try
         {
             if (File.Exists(PoliciesPath))
@@ -56,6 +59,11 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                 await gate.WaitAsync(token);
                 try
                 {
+                    // While someone looks at the sensors, even the slow graphics card readings are fresh every second.
+                    var watched = Environment.TickCount64 < Interlocked.Read(ref watchedUntil);
+                    sensors.SlowEvery = TimeSpan.FromSeconds(watched ? 1 : 10);
+                    // A fan curve may follow a drive, so fan control always gets fresh readings.
+                    sensors.DrivesEvery = TimeSpan.FromSeconds(watched || calibrationChannel != null || policies.Any(p => p.Enabled) ? 1 : 10);
                     snapshot = sensors.Read();
                     // Cooling faults describe the current pass only, so a recovered channel clears its warning.
                     coolingFault = null;
@@ -70,9 +78,9 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                             var rpm = snapshot.Sensors.FirstOrDefault(s => s.Id == validation.RpmSensorId);
                             if (duty > 0 && (rpm is null || !rpm.IsFresh(DateTimeOffset.UtcNow) || rpm.Value <= 0))
                                 duty = 100;
-                            sensors.SetDuty(policy.ChannelId, duty);
+                            SetDuty(policy.ChannelId, duty);
                         }
-                        catch (Exception e) { coolingFault = "Cooling: " + e.Message; try { sensors.SetDuty(policy.ChannelId, 100); } catch { sensors.Restore(policy.ChannelId); } }
+                        catch (Exception e) { coolingFault = "Cooling: " + e.Message; try { SetDuty(policy.ChannelId, 100); } catch { RestoreFan(policy.ChannelId); } }
                     }
                     if (configurationFault != null)
                         snapshot.Warnings.Add(configurationFault);
@@ -90,12 +98,20 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             await Task.WhenAll(handlers.Values);
             try
             {
-                sensors.RestoreAll();
+                RestoreAll();
             }
             catch (Exception e) { log.LogError(e, "Default fan control could not be restored"); }
             await rgb.DisposeAsync();
             sensors.Dispose();
         }
+    }
+    static void ProtectFolder()
+    {
+        var directorySecurity = new DirectorySecurity();
+        directorySecurity.SetAccessRuleProtection(true, false);
+        foreach (var sid in new[] { "S-1-5-18", "S-1-5-32-544" })
+            directorySecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(Paths.MachineData).SetAccessControl(directorySecurity);
     }
     async Task Listen(CancellationToken token)
     {
@@ -107,18 +123,19 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             // management tools records SYSTEM as the owner and no desktop user could reach the service.
             // Every request is still validated by the service's own safety rules.
             foreach (var sid in new[] { owner.Sid, "S-1-5-4", "S-1-5-18", "S-1-5-32-544" }.Distinct())
-                acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), sid == "S-1-5-18" ? PipeAccessRights.FullControl : PipeAccessRights.ReadWrite, AccessControlType.Allow));
-            var pipe = NamedPipeServerStreamAcl.Create(PipeClient.Name, PipeDirection.InOut, 16, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, acl);
+                acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), sid == "S-1-5-18" || owner.ReadOnly && sid == owner.Sid ? PipeAccessRights.FullControl : PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            NamedPipeServerStream? pipe = null;
             try
             {
+                pipe = NamedPipeServerStreamAcl.Create(PipeClient.Name, PipeDirection.InOut, 16, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, acl);
                 await pipe.WaitForConnectionAsync(token);
                 var id = Interlocked.Increment(ref nextHandler);
                 var task = Handle(pipe, token);
                 handlers[id] = task;
                 _ = task.ContinueWith(_ => handlers.TryRemove(id, out var ignored), TaskScheduler.Default);
             }
-            catch (OperationCanceledException) { pipe.Dispose(); break; }
-            catch (Exception e) { pipe.Dispose(); log.LogError(e, "Pipe accept failed"); await Task.Delay(1000, token); }
+            catch (OperationCanceledException) { pipe?.Dispose(); break; }
+            catch (Exception e) { pipe?.Dispose(); log.LogError(e, "Pipe accept failed"); await Task.Delay(1000, token); }
         }
     }
     async Task Handle(NamedPipeServerStream pipe, CancellationToken stop)
@@ -133,7 +150,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             if (request.Version != 1)
                 throw new InvalidDataException("Unsupported API version.");
             object result;
-            if (request.Method == "startRgb")
+            if (request.Method == "startRgb" && !owner.ReadOnly)
             {
                 result = await rgb.StartAsync(token);
             }
@@ -147,6 +164,8 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                     result = request.Method switch
                     {
                         "snapshot" => snapshot,
+                        "values" => Values(request.Payload),
+                        "watch" => Watched(),
                         "apply" => Apply(Json.Read<List<FanPolicy>>(request.Payload)),
                         "restore" => Restore(),
                         "calibrations" => calibrated,
@@ -168,14 +187,21 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             catch (OperationCanceledException) { }
         }
     }
+    bool Watched() { Interlocked.Exchange(ref watchedUntil, Environment.TickCount64 + 5000); return true; }
+    /// <summary>Readings without names. A client that knows a different sensor list gets the full snapshot instead.</summary>
+    object Values(string known)
+    {
+        var catalog = snapshot.Catalog();
+        return Json.Read<string>(known) == catalog
+            ? new SensorValues(catalog, [.. snapshot.Sensors.Select(s => (float)(s.Value ?? double.NaN))], snapshot.Warnings, snapshot.At)
+            : new SensorValues("", [], [], snapshot.At);
+    }
     bool Apply(List<FanPolicy> incoming)
     {
         if (calibrationChannel != null)
             throw new InvalidOperationException("Wait for commissioning to finish before applying profiles.");
-        SettingsStore.ValidateProfile(new()
-        {
-            Fans = incoming
-        });
+        foreach (var policy in incoming)
+            SettingsStore.Validate(policy);
         if (incoming.Select(f => f.ChannelId).Distinct().Count() != incoming.Count)
             throw new InvalidDataException("Duplicate fan channels.");
         foreach (var p in incoming.Where(p => p.Enabled))
@@ -195,7 +221,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             p.AllowStop = p.AllowStop && evidence.CanStop && !p.Pump;
         }
         foreach (var p in policies.Where(p => p.Enabled && !incoming.Any(i => i.ChannelId == p.ChannelId && i.Enabled)))
-            sensors.Restore(p.ChannelId);
+            RestoreFan(p.ChannelId);
         SettingsStore.AtomicWrite(PoliciesPath, Json.Write(incoming));
         policies = incoming;
         configurationFault = null;
@@ -208,7 +234,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
         SettingsStore.AtomicWrite(PoliciesPath, "[]");
         policies = [];
         configurationFault = null;
-        sensors.RestoreAll();
+        RestoreAll();
         return true;
     }
     async Task<CalibrationResult> Calibrate(CalibrationRequest request, CancellationToken token)
@@ -242,7 +268,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                 await gate.WaitAsync(token);
                 try
                 {
-                    sensors.SetDuty(request.ChannelId, duty);
+                    SetDuty(request.ChannelId, duty);
                 }
                 finally { gate.Release(); }
                 await Task.Delay(3000, token);
@@ -292,7 +318,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                 await gate.WaitAsync(token);
                 try
                 {
-                    sensors.SetDuty(request.ChannelId, 0);
+                    SetDuty(request.ChannelId, 0);
                 }
                 finally { gate.Release(); }
                 for (var i = 0; i < 8; i++)
@@ -305,7 +331,7 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
                 await gate.WaitAsync(token);
                 try
                 {
-                    sensors.SetDuty(request.ChannelId, startDuty);
+                    SetDuty(request.ChannelId, startDuty);
                 }
                 finally { gate.Release(); }
                 var restarted = false;
@@ -325,13 +351,13 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             await gate.WaitAsync(token);
             try
             {
-                sensors.Restore(request.ChannelId);
+                RestoreFan(request.ChannelId);
                 calibrated[request.ChannelId] = result;
                 SettingsStore.AtomicWrite(PoliciesPath + ".calibration", Json.Write(calibrated));
             }
             finally { gate.Release(); }
             return result;
         }
-        finally { await gate.WaitAsync(CancellationToken.None); try { sensors.Restore(request.ChannelId); } finally { calibrationChannel = null; gate.Release(); } }
+        finally { await gate.WaitAsync(CancellationToken.None); try { RestoreFan(request.ChannelId); } finally { calibrationChannel = null; gate.Release(); } }
     }
 }

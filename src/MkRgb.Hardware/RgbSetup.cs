@@ -2,12 +2,46 @@ using MkRgb.Core;
 
 namespace MkRgb.Hardware;
 
+/// <summary>Anything that can list RGB devices and accept frames: OpenRGB, or the simulator used by tests.</summary>
+public interface IRgbHub : IAsyncDisposable
+{
+    bool NeedsDiscovery { get; }
+    Task<List<Device>> DiscoverAsync(CancellationToken token);
+    Task ResizeAsync(string id, int zone, int count, CancellationToken token);
+    void Write(string id, ReadOnlySpan<byte> rgb);
+}
+/// <summary>Devices that exist only in memory. Never used unless asked for.</summary>
+public sealed class SimulatedRgb(List<Device> devices) : IRgbHub
+{
+    public Dictionary<string, byte[]> Last { get; } = [];
+    public int Writes;
+    public Action<string>? Written { get; init; }
+    public bool NeedsDiscovery { get; set; } = true;
+    public Task<List<Device>> DiscoverAsync(CancellationToken token) { NeedsDiscovery = false; return Task.FromResult(devices.ToList()); }
+    public Task ResizeAsync(string id, int zone, int count, CancellationToken token)
+    {
+        var i = devices.FindIndex(d => d.Id == id);
+        var start = 0;
+        var zones = devices[i].Zones.Select(z => { var n = z.Id == zone.ToString() ? count : z.Count; var made = z with { Start = start, Count = n }; start += n; return made; }).ToList();
+        devices[i] = devices[i] with { Zones = zones, LedCount = start };
+        return Task.CompletedTask;
+    }
+    public void Write(string id, ReadOnlySpan<byte> rgb)
+    {
+        if (devices.First(d => d.Id == id).LedCount * 3 != rgb.Length) throw new InvalidDataException("LED frame size does not match the device.");
+        lock (Last) Last[id] = rgb.ToArray();
+        Interlocked.Increment(ref Writes);
+        Written?.Invoke(id);
+    }
+    public ValueTask DisposeAsync() => default;
+}
+
 public static class RgbSetup
 {
     public static bool NeedsSetup(string device, Zone zone, Dictionary<string, Dictionary<string, int>> saved) =>
         zone.Resizable && zone.Count == 0 && !(saved.TryGetValue(device, out var counts) && counts.TryGetValue(zone.Id, out var count) && count == 0);
     /// <summary>Re-applies saved header sizes. A header that fails is reported in <paramref name="problems"/> instead of aborting discovery.</summary>
-    public static async Task<List<Device>> RestoreAsync(IResizableRgbController controller, Dictionary<string, Dictionary<string, int>> saved, CancellationToken token, List<string>? problems = null)
+    public static async Task<List<Device>> RestoreAsync(IRgbHub controller, Dictionary<string, Dictionary<string, int>> saved, CancellationToken token, List<string>? problems = null)
     {
         var devices = await controller.DiscoverAsync(token);
         foreach (var device in saved)

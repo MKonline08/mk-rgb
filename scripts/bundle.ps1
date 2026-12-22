@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$PawnIO, [string]$Wix = 'wix', [string]$Version = '0.1.3', [string]$PawnIOVersion = '2.2.0.0')
+param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$PawnIO, [string]$Wix = 'wix', [string]$Version = '1.1.2', [string]$PawnIOVersion = '2.2.0.0')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $msiFile = (Resolve-Path -LiteralPath $Msi).Path
@@ -19,7 +19,7 @@ function Xml([string]$s) { [Security.SecurityElement]::Escape($s) }
 #  2. The MK RGB MSI: app, hardware service, and the bundled OpenRGB backend (self-contained, no .NET install needed).
 $source = @"
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Bundle Name="MK RGB" Version="$Version" Manufacturer="MKonline08" UpgradeCode="6BD2DE69-5A93-46B7-A207-D4728E5278F0" IconSourceFile="$(Xml (Join-Path $repo 'src/MkRgb.Desktop/Assets/mk-rgb.ico'))">
+  <Bundle Name="MK RGB" Version="$Version" Manufacturer="MK RGB" UpgradeCode="6BD2DE69-5A93-46B7-A207-D4728E5278F0" IconSourceFile="$(Xml (Join-Path $repo 'src/MkRgb.App/Assets/mk-rgb.ico'))">
     <BootstrapperApplication>
       <bal:WixStandardBootstrapperApplication LicenseFile="$(Xml $rtf)" Theme="rtfLargeLicense" ShowVersion="yes" SuppressOptionsUI="yes" />
     </BootstrapperApplication>

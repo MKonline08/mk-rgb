@@ -1,9 +1,13 @@
 # Contributing
 
-Build and run tests using the pinned SDK. Changes to cooling require stale-data, ceiling, failure-recovery, and mapping tests. Do not add a verified device entry without recording the exact model, controller, firmware, OS, backend version, and exercised actions.
+Build and test as described in the README, and keep the `packages.lock.json` files up to date. Add a test for each change in behavior.
 
-For catalog submissions, add a version-1 profile under `catalog/profiles/` and an index record with a SHA-256 checksum. Include an original description and tags. Submissions may not include credentials, machine paths, personal identifiers, or executable effect scripts. Use the simulator for effect development; label previews as virtual.
+- **Fans**: changes need tests for old readings, the temperature limit and failure recovery.
+- **Interface**: run `tests/ui-check.js` against made-up lights.
+- **Speed**: measure before and after, and say how.
+- **Hardware**: made-up lights do not prove that a device works. Name the exact model and what you tried.
+- **Extensions** for the service run with full rights. Do not add ones that download and run other programs.
 
-For hardware extensions, implement the public contracts, keep device identifiers stable, distinguish read/write capabilities, and document default-control recovery. Assemblies are privileged trusted code and require review and administrator installation. Do not download and execute unreviewed binaries automatically.
+Never include names, folder paths, serial numbers or keys.
 
-Run the Windows workflow and keep lockfiles updated. Add focused regression tests for behavior changes. A successful simulator test does not establish hardware compatibility.
+The `catalog` folder is only used by version 0.1. Please leave it as it is.

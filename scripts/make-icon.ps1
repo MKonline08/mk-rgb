@@ -1,9 +1,9 @@
-# Renders src/MkRgb.Desktop/Assets/mk-logo.xaml into mk-rgb.ico (all standard sizes) and a 512 px PNG.
+# Renders src/MkRgb.App/Assets/mk-logo.xaml into mk-rgb.ico (all standard sizes) and a 512 px PNG.
 # Run with Windows PowerShell (STA by default):  powershell -File scripts/make-icon.ps1
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 $repo = Split-Path $PSScriptRoot -Parent
-$assets = Join-Path $repo 'src/MkRgb.Desktop/Assets'
+$assets = Join-Path $repo 'src/MkRgb.App/Assets'
 $xaml = [IO.File]::ReadAllText((Join-Path $assets 'mk-logo.xaml'))
 
 function Render([int]$size) {

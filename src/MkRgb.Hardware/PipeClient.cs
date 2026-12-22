@@ -6,7 +6,7 @@ namespace MkRgb.Hardware;
 
 public static class PipeClient
 {
-    public const string Name = "MkRgb.Hardware.v1";
+    public static string Name { get; set; } = "MkRgb.Hardware.v1";
     public static async Task<T> Call<T>(string method, object? payload = null, int timeout = 3000, CancellationToken token = default)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);

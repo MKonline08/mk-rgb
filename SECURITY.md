@@ -1,5 +1,11 @@
 # Security reporting
 
-Report vulnerabilities privately through the repository's GitHub security advisory reporting feature when enabled. Do not post credentials, full diagnostic dumps, or exploitable hardware-write payloads in public issues. If private reporting is unavailable, open a minimal issue asking for a private contact without technical exploit details.
+Report vulnerabilities privately through the repository's GitHub security advisory page when it is enabled. If it is not, open a short issue that asks for a private contact, without details of the problem. Never post keys, full logs or working exploits in public.
 
-Relevant boundaries include named-pipe ACLs, privileged service commands, backend/plugin provenance, local API authentication, profile parsing, and catalog integrity. The local event token never grants direct fan-write access. Review diagnostics before sharing; network requests are limited to explicit catalog/update and integration functions.
+What matters most:
+
+- the Windows service, which runs with full rights: who may use its named pipe, and which fan commands it accepts
+- where OpenRGB, the PawnIO driver and extensions come from
+- the local web address for games and scripts, which needs a key and can never change fans
+
+The app only goes online for the new version check, which is off by default.

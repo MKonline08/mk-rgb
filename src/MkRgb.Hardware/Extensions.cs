@@ -9,8 +9,6 @@ public sealed class Extensions : IDisposable
 {
     public List<ISensorProvider> SensorProviders { get; } = [];
     public List<IFanController> FanControllers { get; } = [];
-    public List<IRgbController> RgbControllers { get; } = [];
-    public List<IEventSource> EventSources { get; } = [];
     public List<string> Errors { get; } = [];
     readonly List<object> instances = [];
     public Extensions(string applicationDirectory)
@@ -31,7 +29,7 @@ public sealed class Extensions : IDisposable
                 var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 foreach (var t in assembly.GetExportedTypes().Where(t => !t.IsAbstract && t.GetConstructor(Type.EmptyTypes) != null))
                 {
-                    if (!typeof(ISensorProvider).IsAssignableFrom(t) && !typeof(IFanController).IsAssignableFrom(t) && !typeof(IRgbController).IsAssignableFrom(t) && !typeof(IEventSource).IsAssignableFrom(t))
+                    if (!typeof(ISensorProvider).IsAssignableFrom(t) && !typeof(IFanController).IsAssignableFrom(t))
                         continue;
                     var instance = Activator.CreateInstance(t)!;
                     instances.Add(instance);
@@ -39,10 +37,6 @@ public sealed class Extensions : IDisposable
                         SensorProviders.Add(s);
                     if (instance is IFanController f && manifest.Capabilities.Contains("fans"))
                         FanControllers.Add(f);
-                    if (instance is IRgbController r && manifest.Capabilities.Contains("rgb"))
-                        RgbControllers.Add(r);
-                    if (instance is IEventSource events && manifest.Capabilities.Contains("events"))
-                        EventSources.Add(events);
                 }
             }
             catch (Exception e) { Errors.Add(Path.GetFileName(Path.GetDirectoryName(file)) + ": " + e.Message); }

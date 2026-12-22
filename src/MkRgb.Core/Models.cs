@@ -3,247 +3,195 @@ using System.Text.Json.Serialization;
 
 namespace MkRgb.Core;
 
-[Flags]
-public enum Capability
+// ---- Hardware contract. Shared with the hardware service over the named pipe, so names stay stable. ----
+[Flags] public enum Capability { None = 0, Monitor = 1, Rgb = 2, Fan = 4, Virtual = 8 }
+public enum SensorKind { Temperature, Load, Clock, Power, Voltage, Fan, Control, Other }
+public enum MixMode { Maximum, Average }
+public enum TriggerKind { Application, Schedule, Temperature, Battery, AcPower, Event }
+
+public readonly record struct Rgb(byte R, byte G, byte B)
 {
-    None = 0, Monitor = 1, Rgb = 2, Fan = 4, Virtual = 8
-}
-public enum EffectKind
-{
-    Static, Breathing, Pulse, Rainbow, Wave, Chase, Gradient, Sparkle, Ripple, Temperature, FanSpeed, Audio, Screen, Game, Timeline, Graph
-}
-public enum SensorKind
-{
-    Temperature, Load, Clock, Power, Voltage, Fan, Control, Other
-}
-public enum BlendMode
-{
-    Normal, Add, Multiply, Screen
-}
-public enum TriggerKind
-{
-    Application, Schedule, Temperature, Battery, AcPower, Event
-}
-public enum MixMode
-{
-    Maximum, Average
-}
-public record Rgb(byte R, byte G, byte B)
-{
-    public static Rgb Black => new(0, 0, 0);
     public string Hex => $"#{R:X2}{G:X2}{B:X2}";
     public static Rgb Parse(string value)
     {
-        var s = value.Trim().TrimStart('#');
-        return s.Length == 6 && int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var n) ? new((byte)(n >> 16), (byte)(n >> 8), (byte)n) : throw new FormatException("Use a six-digit color such as #56D9C0.");
-    }
-    public Rgb Scale(double v) => new((byte)Math.Clamp(R * v, 0, 255), (byte)Math.Clamp(G * v, 0, 255), (byte)Math.Clamp(B * v, 0, 255));
-    public static Rgb Lerp(Rgb a, Rgb b, double t)
-    {
-        t = Math.Clamp(t, 0, 1);
-        return new((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
-    }
-    public static Rgb Hsv(double hue, double sat = 1, double val = 1)
-    {
-        hue = (hue % 1 + 1) % 1 * 6;
-        var c = val * sat;
-        var x = c * (1 - Math.Abs(hue % 2 - 1));
-        var m = val - c;
-        var (r, g, b) = (int)hue switch
-        {
-            0 => (c, x, 0d),
-            1 => (x, c, 0d),
-            2 => (0d, c, x),
-            3 => (0d, x, c),
-            4 => (x, 0d, c),
-            _ => (c, 0d, x)
-        };
-        return new((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
+        var s = (value ?? "").Trim().TrimStart('#');
+        return s.Length == 6 && int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out var n)
+            ? new((byte)(n >> 16), (byte)(n >> 8), (byte)n) : throw new FormatException("Use a six-digit color such as #FF7A00.");
     }
 }
 public record Zone(string Id, string Name, int Start, int Count, bool Resizable = false, int Minimum = 0, int Maximum = 10000);
-public record Device(string Id, string Name, string Vendor, Capability Capabilities, int LedCount, List<Zone> Zones, string Status = "Available", bool Verified = false);
+/// <param name="Type">OpenRGB device type number (0 motherboard, 1 memory, 2 graphics card, 5 keyboard, 6 mouse…).</param>
+public record Device(string Id, string Name, string Vendor, Capability Capabilities, int LedCount, List<Zone> Zones, string Status = "", bool Verified = false, int Type = -1);
 public record SensorSample(string Id, string Name, SensorKind Kind, double? Value, string Unit, DateTimeOffset At, string DeviceId)
 {
     public bool IsFresh(DateTimeOffset now) => Value is { } v && double.IsFinite(v) && now >= At && now - At < TimeSpan.FromSeconds(5);
 }
 public record FanChannel(string Id, string Name, string DeviceId, double Min, double Max, bool Writable, bool CanRestore, bool Pump, string Evidence, string? RpmSensorId = null);
 public record HardwareSnapshot(List<Device> Devices, List<SensorSample> Sensors, List<FanChannel> Fans, List<string> Warnings, DateTimeOffset At);
-public record Placement
-{
-    public EffectLayer? Lighting { get; set; }
-    public string DeviceId { get; set; } = ""; public string Name { get; set; } = "";
-    public double X { get; set; } = 100; public double Y { get; set; } = 100;
-    public double Width { get; set; } = 180; public double Height { get; set; } = 60; public double Rotation
-    {
-        get; set;
-    }
-    public string Group { get; set; } = "All"; public int LedCount { get; set; } = 16; public string ColorOrder { get; set; } = "RGB";
-    public Dictionary<int, string> LedOverrides { get; set; } = [];
-}
-public record Keyframe
-{
-    public double Time
-    {
-        get; set;
-    }
-    public string Color { get; set; } = "#67E8C5"; public bool Hold
-    {
-        get; set;
-    }
-}
-public record EffectNode
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8]; public string Type { get; set; } = "Color";
-    public List<string> Inputs { get; set; } = []; public double Value { get; set; } = 1; public string Color { get; set; } = "#67E8C5";
-    public string Source { get; set; } = ""; public double X { get; set; } = -1; public double Y { get; set; } = -1;
-}
-public record EffectLayer
-{
-    public string Name { get; set; } = "Base"; public EffectKind Kind { get; set; } = EffectKind.Wave;
-    public string Color { get; set; } = "#67E8C5"; public string Color2 { get; set; } = "#707BFF";
-    public double Speed { get; set; } = 0.25; public double Brightness { get; set; } = 0.7; public double Direction
-    {
-        get; set;
-    }
-    public double Opacity { get; set; } = 1; public BlendMode Blend
-    {
-        get; set;
-    }
-    public string Group { get; set; } = "All"; public string SensorId { get; set; } = "";
-    public double MaskStart { get; set; } = 0; public double MaskEnd { get; set; } = 1;
-    public List<Keyframe> Keyframes { get; set; } = [new() { Time = 0 }, new() { Time = 2, Color = "#707BFF" }, new() { Time = 4 }];
-    public List<EffectNode> Nodes { get; set; } = [new() { Id = "base", Type = "Color" }]; public string OutputNode { get; set; } = "base";
-}
+/// <summary>Readings only, for clients that already know the sensor list identified by <paramref name="Catalog"/>.</summary>
+public record SensorValues(string Catalog, float[] Values, List<string> Warnings, DateTimeOffset At);
 public record CurvePoint(double Temperature, double Duty);
 public record CurveSource
 {
-    public string SensorId { get; set; } = ""; public List<CurvePoint> Points { get; set; } = [new(30, 30), new(50, 40), new(70, 70), new(85, 100)];
+    public string SensorId { get; set; } = "";
+    public List<CurvePoint> Points { get; set; } = [new(30, 30), new(50, 40), new(70, 70), new(85, 100)];
 }
 public record FanPolicy
 {
-    public string ChannelId { get; set; } = ""; public bool Enabled
-    {
-        get; set;
-    }
-    public bool Manual
-    {
-        get; set;
-    }
+    public string ChannelId { get; set; } = "";
+    public bool Enabled { get; set; }
+    public bool Manual { get; set; }
     public double ManualDuty { get; set; } = 60;
-    public List<CurveSource> Sources { get; set; } = [new()]; public MixMode Mix
-    {
-        get; set;
-    }
-    public bool MixTemperatures
-    {
-        get; set;
-    }
-    public double Minimum { get; set; } = 30; public double StartDuty { get; set; } = 40;
-    public double RisePerSecond { get; set; } = 20; public double FallPerSecond { get; set; } = 5;
-    public double Hysteresis { get; set; } = 2; public bool AllowStop
-    {
-        get; set;
-    }
-    public bool Calibrated
-    {
-        get; set;
-    }
-    public bool Pump
-    {
-        get; set;
-    }
+    public List<CurveSource> Sources { get; set; } = [new()];
+    public MixMode Mix { get; set; }
+    public bool MixTemperatures { get; set; }
+    public double Minimum { get; set; } = 30;
+    public double StartDuty { get; set; } = 40;
+    public double RisePerSecond { get; set; } = 20;
+    public double FallPerSecond { get; set; } = 5;
+    public double Hysteresis { get; set; } = 2;
+    public bool AllowStop { get; set; }
+    public bool Calibrated { get; set; }
+    public bool Pump { get; set; }
 }
-public record Profile
+public record RpcRequest(string Method, string Payload = "", int Version = 1);
+public record RpcResponse(bool Success, string Payload, string? Error = null, int Version = 1);
+public record CalibrationRequest(string ChannelId, string RpmSensorId, string TemperatureSensorId, bool IsPump, bool Confirmed, bool TestStop = false);
+public record CalibrationResult(string ChannelId, double Minimum, double StartDuty, bool CanStop, DateTimeOffset At, string RpmSensorId, string TemperatureSensorId, bool Pump);
+public record ExtensionManifest(string Id, string Name, string Version, string Assembly, List<string> Capabilities, string Author, string License);
+public interface ISensorProvider { HardwareSnapshot Read(); }
+public interface IFanController { void SetDuty(string id, double duty); void Restore(string id); }
+public interface IFanWatchdog { void ArmFallback(string id, TimeSpan timeout, double duty); }
+
+// ---- Lighting ----
+public enum BlendMode { Normal, Add, Multiply, Screen }
+/// <summary>One effect. A scene stacks these from bottom to top.</summary>
+public record Layer
 {
-    public int Version { get; set; } = 1; public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Name { get; set; } = "Studio"; public List<EffectLayer> Layers { get; set; } = [new()];
-    public List<Placement> Layout { get; set; } = []; public List<FanPolicy> Fans { get; set; } = [];
+    public string Id { get; set; } = NewId();
+    public string Effect { get; set; } = "wave";
+    public List<string> Colors { get; set; } = ["#FF2D1F", "#FF9A1F"];
+    public double Speed { get; set; } = 0.4;
+    public double Brightness { get; set; } = 1;
+    /// <summary>How many times the pattern repeats.</summary>
+    public double Scale { get; set; } = 1;
+    public bool Reverse { get; set; }
+    /// <summary>True runs the effect across the whole PC; false repeats it on every device.</summary>
+    public bool Span { get; set; }
+    public string Source { get; set; } = "";
+    public double Low { get; set; } = 30;
+    public double High { get; set; } = 80;
+    public BlendMode Blend { get; set; }
+    public double Opacity { get; set; } = 1;
+    public double MaskStart { get; set; }
+    public double MaskEnd { get; set; } = 1;
+    public bool Hidden { get; set; }
+    public static string NewId() => Guid.NewGuid().ToString("N")[..12];
+}
+public record Scene
+{
+    public string Id { get; set; } = Layer.NewId();
+    public string Name { get; set; } = "My lights";
+    public List<Layer> Layers { get; set; } = [new()];
+    /// <summary>Devices with their own effect instead of the scene's.</summary>
+    public Dictionary<string, Layer> Own { get; set; } = [];
+    /// <summary>Hand painted LEDs: device, LED number, color.</summary>
+    public Dictionary<string, Dictionary<int, string>> Paint { get; set; } = [];
+}
+public record DeviceSetup
+{
+    public string? Name { get; set; }
+    public string ColorOrder { get; set; } = "RGB";
+    public bool Off { get; set; }
+    public int Position { get; set; } = 1000;
+    /// <summary>LED counts for resizable headers. 0 means nothing is plugged in.</summary>
+    public Dictionary<string, int> Zones { get; set; } = [];
+    /// <summary>Fans plugged into a header, so the 3D view can draw them.</summary>
+    public Dictionary<string, int> Fans { get; set; } = [];
 }
 public record AutomationRule
 {
-    public string Name { get; set; } = "New rule"; public bool Enabled { get; set; } = true;
-    public TriggerKind Trigger
-    {
-        get; set;
-    }
-    public string Source { get; set; } = ""; public double Threshold { get; set; } = 70;
-    public string Start { get; set; } = "18:00"; public string End { get; set; } = "23:00";
-    public string ProfileId { get; set; } = ""; public int Priority { get; set; } = 10;
+    public string Id { get; set; } = Layer.NewId();
+    public string Name { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public TriggerKind Trigger { get; set; }
+    public string Source { get; set; } = "";
+    public double Threshold { get; set; } = 70;
+    public string Start { get; set; } = "18:00";
+    public string End { get; set; } = "23:00";
+    /// <summary>Scene to switch to, or "off" to turn the lights off.</summary>
+    public string SceneId { get; set; } = "";
 }
 public record AlertRule
 {
-    public string SensorId { get; set; } = ""; public double Above { get; set; } = 85; public double? Below
-    {
-        get; set;
-    }
+    public string SensorId { get; set; } = "";
+    public double? Above { get; set; } = 85;
+    public double? Below { get; set; }
     public bool Enabled { get; set; } = true;
 }
-public record Settings
+public record AppSettings
 {
-    public Dictionary<string, Dictionary<string, int>> RgbZoneCounts { get; set; } = [];
-    public bool StartWithWindows { get; set; }
-    public bool StartInTray { get; set; }
-    // On by default so a fresh install finds lighting hardware without any setup.
-    public bool ConnectRgbOnLaunch { get; set; } = true;
-    public bool EnableLightingOnLaunch { get; set; }
-    public bool CloseRgbAppsOnConnect { get; set; }
-    public int Version { get; set; } = 1; public string ActiveProfileId { get; set; } = "";
-    public List<Profile> Profiles { get; set; } = [new()]; public List<AutomationRule> Rules { get; set; } = [];
-    public List<AlertRule> Alerts { get; set; } = []; public Dictionary<string, string> SensorNames { get; set; } = [];
-    public List<string> PinnedSensors { get; set; } = [];
-    public Dictionary<string, string> InstalledCatalogVersions { get; set; } = [];
+    public int Version { get; set; } = 2;
+    public string SceneId { get; set; } = "";
+    public List<Scene> Scenes { get; set; } = [];
+    public Dictionary<string, DeviceSetup> Devices { get; set; } = [];
+    public bool LightsOn { get; set; } = true;
+    public double Brightness { get; set; } = 1;
+    public int Fps { get; set; } = 60;
+    public List<AutomationRule> Rules { get; set; } = [];
+    public List<AlertRule> Alerts { get; set; } = [];
+    public Dictionary<string, string> SensorNames { get; set; } = [];
+    public List<string> Pinned { get; set; } = [];
     public List<string> RecentColors { get; set; } = [];
-    public bool Fahrenheit
-    {
-        get; set;
-    }
-    public bool ReducedMotion
-    {
-        get; set;
-    }
-    public bool ApiEnabled
-    {
-        get; set;
-    }
-    public int Fps { get; set; } = 30; public int RetentionDays { get; set; } = 7;
-    public List<string> Playlist { get; set; } = []; public int PlaylistSeconds { get; set; } = 30;
-    public bool PlaylistEnabled
-    {
-        get; set;
-    }
+    public List<FanPolicy> Fans { get; set; } = [];
+    public bool StartWithWindows { get; set; }
+    public bool StartInTray { get; set; } = true;
+    public bool LightsOffWhenLocked { get; set; }
+    /// <summary>Turns the lights off after this many minutes without mouse or keyboard. 0 never does.</summary>
+    public int AwayMinutes { get; set; }
+    /// <summary>Keyboard shortcuts that work in every program. An empty text turns one off.</summary>
+    public Dictionary<string, string> Shortcuts { get; set; } = new() { ["next"] = "Ctrl+Alt+M", ["toggle"] = "Ctrl+Alt+L", ["brighter"] = "", ["dimmer"] = "" };
+    public bool CheckUpdates { get; set; }
+    /// <summary>Where the window was: left, top, width, height, and 1 when it filled the screen.</summary>
+    public int[] Window { get; set; } = [];
+    public bool Fahrenheit { get; set; }
+    public bool ReducedMotion { get; set; }
+    public int RetentionDays { get; set; } = 7;
+    public List<string> Playlist { get; set; } = [];
+    public int PlaylistMinutes { get; set; } = 10;
+    public bool PlaylistOn { get; set; }
+    public bool ApiEnabled { get; set; }
     public int ApiPort { get; set; } = 19420;
     public string ApiToken { get; set; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    public Scene Current => Scenes.FirstOrDefault(s => s.Id == SceneId) ?? Scenes[0];
 }
-public record EffectContext(double Time, IReadOnlyDictionary<string, double> Sensors, float[] Audio, Rgb Screen, IReadOnlyDictionary<string, double> Events);
 public static class Json
 {
-    public static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+    /// <summary>Pipe format, compatible with every service version.</summary>
+    public static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, Converters = { new JsonStringEnumConverter() } };
+    /// <summary>Settings files and the interface.</summary>
+    public static readonly JsonSerializerOptions Ui = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, IgnoreReadOnlyProperties = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
+    public static readonly JsonSerializerOptions File = new(Ui) { WriteIndented = true };
+    /// <summary>Messages to the interface. Anonymous types only have read-only properties, so those must be kept.</summary>
+    public static readonly JsonSerializerOptions Reply = new(Ui) { IgnoreReadOnlyProperties = false };
     public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
     public static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value, Options) ?? throw new InvalidDataException("Empty document.");
-    public static T Clone<T>(T value) => Read<T>(Write(value));
+    public static T Clone<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, Ui), Ui)!;
 }
-public interface ISensorProvider
+public static class SnapshotExtensions
 {
-    HardwareSnapshot Read();
-}
-public interface IFanController
-{
-    void SetDuty(string id, double duty); void Restore(string id);
-}
-public interface IRgbController : IAsyncDisposable
-{
-    Task<List<Device>> DiscoverAsync(CancellationToken token); Task WriteAsync(string id, Rgb[] colors, CancellationToken token);
-}
-public interface IResizableRgbController : IRgbController
-{
-    Task ResizeAsync(string id, int zone, int count, CancellationToken token);
-}
-public interface IEventSource
-{
-    event Action<string, double>? EventReceived;
-}
-public interface IFanWatchdog
-{
-    void ArmFallback(string id, TimeSpan timeout, double duty);
+    /// <summary>A short code that changes whenever the list of sensors or fans does.</summary>
+    public static string Catalog(this HardwareSnapshot s)
+    {
+        var hash = new HashCode64();
+        foreach (var x in s.Sensors) { hash.Add(x.Id); hash.Add(x.Name); }
+        foreach (var x in s.Fans) hash.Add(x.Id);
+        return hash.ToString();
+    }
+    struct HashCode64
+    {
+        ulong value;
+        public void Add(string s) { if (value == 0) value = 14695981039346656037; foreach (var c in s) value = (value ^ c) * 1099511628211; value = (value ^ 0xFFFF) * 1099511628211; }
+        public override readonly string ToString() => value.ToString("x16");
+    }
 }
