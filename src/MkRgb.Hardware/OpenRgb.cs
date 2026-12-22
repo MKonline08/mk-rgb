@@ -6,7 +6,7 @@ using MkRgb.Core;
 
 namespace MkRgb.Hardware;
 
-public sealed class OpenRgb(int port = 6743) : IResizableRgbController
+public sealed class OpenRgb(int port = 6743) : IRgbHub
 {
     TcpClient? client; NetworkStream? stream; CancellationTokenSource? life;
     Task? receiver;
@@ -15,6 +15,7 @@ public sealed class OpenRgb(int port = 6743) : IResizableRgbController
     readonly Dictionary<string, (uint Index, int Count)> mapping = []; readonly HashSet<string> direct = [];
     readonly Dictionary<string, List<Zone>> zoneMapping = [];
     volatile bool dirty = true;
+    byte[] frame = new byte[256];
     public bool NeedsDiscovery => dirty;
     public async Task<List<Device>> DiscoverAsync(CancellationToken token)
     {
@@ -31,7 +32,8 @@ public sealed class OpenRgb(int port = 6743) : IResizableRgbController
                 life = new();
                 client = new()
                 {
-                    NoDelay = true
+                    NoDelay = true,
+                    SendTimeout = 3000
                 };
                 await client.ConnectAsync("127.0.0.1", port, token);
                 stream = client.GetStream();
@@ -76,35 +78,44 @@ public sealed class OpenRgb(int port = 6743) : IResizableRgbController
         catch { client?.Dispose(); client = null; dirty = true; throw; }
         finally { gate.Release(); }
     }
-    public async Task WriteAsync(string id, Rgb[] colors, CancellationToken token)
+    /// <summary>Sends one frame, three bytes per LED. Reuses its buffer and only blocks while the socket accepts it.</summary>
+    public void Write(string id, ReadOnlySpan<byte> rgb)
     {
-        await gate.WaitAsync(token);
+        gate.Wait();
         try
         {
             if (dirty || !mapping.TryGetValue(id, out var d))
                 throw new IOException("RGB device list changed; refresh before writing.");
-            if (colors.Length != d.Count)
+            var leds = rgb.Length / 3;
+            if (leds != d.Count)
                 throw new InvalidDataException("LED frame size does not match the device.");
-            if (!direct.Contains(id))
+            if (direct.Add(id))
+                SendNow(d.Index, 1100, 0);
+            var size = 6 + leds * 4;
+            if (frame.Length < 16 + size) frame = new byte[16 + size];
+            BitConverter.TryWriteBytes(frame.AsSpan(16), size);
+            BitConverter.TryWriteBytes(frame.AsSpan(20), (ushort)leds);
+            for (int i = 0, from = 0, to = 22; i < leds; i++, from += 3, to += 4)
             {
-                await Send(d.Index, 1100, [], token);
-                direct.Add(id);
+                frame[to] = rgb[from]; frame[to + 1] = rgb[from + 1]; frame[to + 2] = rgb[from + 2]; frame[to + 3] = 0;
             }
-            using var m = new MemoryStream();
-            using var w = new BinaryWriter(m);
-            w.Write(6 + colors.Length * 4);
-            w.Write((ushort)colors.Length);
-            foreach (var c in colors)
-            {
-                w.Write(c.R);
-                w.Write(c.G);
-                w.Write(c.B);
-                w.Write((byte)0);
-            }
-            await Send(d.Index, 1050, m.ToArray(), token);
+            SendNow(d.Index, 1050, size);
         }
         catch { dirty = true; client?.Dispose(); throw; }
         finally { gate.Release(); }
+    }
+    void SendNow(uint device, uint command, int size)
+    {
+        writes.Wait();
+        try
+        {
+            "ORGB"u8.CopyTo(frame);
+            BitConverter.TryWriteBytes(frame.AsSpan(4), device);
+            BitConverter.TryWriteBytes(frame.AsSpan(8), command);
+            BitConverter.TryWriteBytes(frame.AsSpan(12), size);
+            (stream ?? throw new IOException("OpenRGB disconnected.")).Write(frame, 0, 16 + size);
+        }
+        finally { writes.Release(); }
     }
     public async Task ResizeAsync(string id, int zone, int count, CancellationToken token)
     {
@@ -210,7 +221,7 @@ public sealed class OpenRgb(int port = 6743) : IResizableRgbController
         var size = r.ReadUInt32();
         if (size != data.Length)
             throw new InvalidDataException("Invalid RGB description size.");
-        _ = r.ReadUInt32();
+        var type = r.ReadInt32();
         var name = Str();
         var vendor = Str();
         _ = Str();
@@ -252,7 +263,7 @@ public sealed class OpenRgb(int port = 6743) : IResizableRgbController
         if (memory.Position != memory.Length || colors != leds || offset != leds)
             throw new InvalidDataException("Inconsistent RGB zone, LED, or color data.");
         var identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(vendor + "|" + name + "|" + serial + "|" + location)))[..24];
-        return new("openrgb:" + identity, name, vendor, Capability.Rgb, colors, zones, "Upstream supported; physical validation pending", false);
+        return new("openrgb:" + identity, name, vendor, Capability.Rgb, colors, zones, "", false, type);
     }
     public async ValueTask DisposeAsync()
     {

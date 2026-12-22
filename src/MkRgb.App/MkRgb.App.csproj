@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><UseWindowsForms>true</UseWindowsForms><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>MK RGB</AssemblyName><RootNamespace>MkRgb.App</RootNamespace>
+    <ApplicationIcon>Assets/mk-rgb.ico</ApplicationIcon><ApplicationManifest>app.manifest</ApplicationManifest>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection><ServerGarbageCollection>false</ServerGarbageCollection>
+    <NoWarn>$(NoWarn);WFO0003;WFAC010</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MkRgb.Hardware/MkRgb.Hardware.csproj"/>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"/>
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="ui/**" CopyToOutputDirectory="PreserveNewest"/>
+    <EmbeddedResource Include="Assets/mk-rgb.ico" LogicalName="mk-rgb.ico"/>
+  </ItemGroup>
+  <!-- The package also brings its WPF control, which would drag WPF in. -->
+  <Target Name="DropWpfControl" AfterTargets="ResolvePackageAssets"><ItemGroup><ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'"/><RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'"/></ItemGroup></Target>
+  <Target Name="DropWpfReference" BeforeTargets="ResolveAssemblyReferences"><ItemGroup><Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'"/></ItemGroup></Target>
+  <!-- Files only debuggers and designers use. -->
+  <Target Name="DropDebugFiles" AfterTargets="ResolveRuntimePackAssets"><ItemGroup><RuntimePackAsset Remove="@(RuntimePackAsset)" Condition="'%(Filename)' == 'System.Windows.Forms.Design' or '%(Filename)' == 'System.Windows.Forms.Design.Editors' or '%(Filename)' == 'Microsoft.DiaSymReader.Native.amd64' or '%(Filename)' == 'mscordaccore' or '%(Filename)' == 'mscordaccore_amd64_amd64_10.0.1526.53008' or '%(Filename)' == 'mscordbi' or '%(Filename)' == 'createdump'"/></ItemGroup></Target>
+</Project>

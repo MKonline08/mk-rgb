@@ -74,7 +74,8 @@ public static class Automations
     {
         if (manualUntil > c.Now)
             return null;
-        return rules.Where(r => r.Enabled && Match(r, c)).OrderByDescending(r => r.Priority).ThenBy(r => r.Name, StringComparer.Ordinal).FirstOrDefault()?.ProfileId;
+        // The list order is the priority: the first rule that matches wins.
+        return rules.FirstOrDefault(r => r.Enabled && r.SceneId.Length > 0 && Match(r, c))?.SceneId;
     }
     public static bool Match(AutomationRule r, AutomationContext c) => r.Trigger switch
     {
@@ -91,29 +92,5 @@ public static class Automations
         if (!TimeSpan.TryParse(start, out var a) || !TimeSpan.TryParse(end, out var b))
             return false;
         return a <= b ? now >= a && now < b : now >= a || now < b;
-    }
-}
-public sealed class UndoHistory<T>
-{
-    readonly Stack<string> undo = []; readonly Stack<string> redo = [];
-    public void Clear() { undo.Clear(); redo.Clear(); }
-    public void Record(T value)
-    {
-        undo.Push(Json.Write(value));
-        redo.Clear();
-    }
-    public T Undo(T current)
-    {
-        if (undo.Count == 0)
-            return current;
-        redo.Push(Json.Write(current));
-        return Json.Read<T>(undo.Pop());
-    }
-    public T Redo(T current)
-    {
-        if (redo.Count == 0)
-            return current;
-        undo.Push(Json.Write(current));
-        return Json.Read<T>(redo.Pop());
     }
 }

@@ -2,62 +2,69 @@
 
 # MK RGB
 
-An open-source Windows studio for lighting, cooling, and hardware monitoring.
+Lights, sensors and fans for Windows PCs in one app, with a live 3D view of your PC.
 
-Run the Setup EXE and everything is installed for you: the app, the hardware service, the OpenRGB backend, and the PawnIO driver for RAM and motherboard lighting. Then open **Lighting**, pick a color, and press **Apply to all devices**. Use **Devices** to configure attached fans and strips. Layouts, LED painting, timelines, and node graphs are optional tools under **Advanced**.
+![The Lights page](docs/lights.jpg)
+![The Scenes page](docs/scenes.jpg)
 
-**Development preview. The complete release acceptance plan is not finished.** Hardware support is capability-based. See [validation](docs/validation.md) for the checks actually performed and remaining work, and [compatibility](docs/compatibility.md) before enabling control.
+- **Lights**: 20 effects, layers, a different look per device, single-light painting, scenes and automatic scene changes. Effects can follow music, the screen, a temperature or Counter-Strike 2.
+- **Sensors**: every sensor once a second, charts up to the length of your history, warnings, and spreadsheet export.
+- **Fans**: fixed speeds or temperature curves. A fan must pass a test before it can be controlled, and a hot PC or a lost sensor always means full speed.
+- **Rules**: switch scenes by program, time, temperature or battery. Your own scene comes back afterwards.
 
-## Features
+`Ctrl+K` finds anything. `Ctrl+Alt+M` goes to the next scene. `Ctrl+Alt+L` turns the lights on or off. You can change these, and add keys for brightness, in Settings. The lights can also turn off while you are away.
 
-- Color wheel, named swatches, brightness, and one-click application to all connected devices or one selected device.
-- Guided RGB component setup with saved header lengths restored when reconnecting.
-- Spatial RGB layout, groups, layered effects, palettes, masks, timeline frames, and node graphs.
-- Static, breathing, pulse, rainbow, wave, chase, gradient, sparkle, ripple, temperature, fan-speed, audio, screen, and game-driven effects.
-- Real hardware monitoring, persistent SQLite history, CSV export, alerts, sensor aliases, tray readings, and desktop overlay.
-- Cooling service with mapped temperature guards, fan commissioning, curve interpolation/mixing, hysteresis, independent rise/fall limits, and firmware restoration.
-- Profiles, application/schedule/sensor/power rules, playlists, CS2 Game State Integration, and a loopback event API.
-- Offline community presets, checksum-verified catalog downloads, portable profiles, and trusted hardware extension interfaces.
+Nothing is sent anywhere. The only exception is the check for a new version, which asks GitHub and is off until you turn it on or press the button.
 
-[**Download the Windows EXE installer**](https://github.com/MKonline08/mk-rgb/releases/latest)
+## Install
 
-## Run
+Needs 64-bit Windows 10 or 11. Get the Setup EXE from the [latest release](https://github.com/MKonline08/mk-rgb/releases/latest). It installs the app, its Windows service, OpenRGB and the PawnIO driver, and updates an older version. See [installation](docs/installation.md) for details and for what is not tested yet.
 
-Windows 11 x64 is the target. Run **MK-RGB-0.1.3-Setup.exe** to install the self-contained app and hardware service. The installed program is **MK RGB.exe**. An MSI is also provided for managed deployments. Start **MK RGB** from the Start menu. In Lighting, pick a color and press **Apply to all devices**; connection, output, and saving happen together. **Find / refresh devices** discovers controllers without enabling output. Configure passive fans/strips in Devices once. Commission each fan mapping in Cooling before enabling a cooling policy.
+## How it is built
 
-RAM lighting, many motherboard lighting chips, and CPU temperatures need the signed [PawnIO](https://pawnio.eu) driver. The Setup EXE installs it automatically (it is skipped if you already have it). If it is ever missing, the Devices page has a one-click **Install PawnIO** button; restart afterwards and press **Find devices**.
+| Folder | What it does |
+| --- | --- |
+| `src/MkRgb.Core` | Effects, renderer, sensor history, settings, fan curves and rules. No hardware access. |
+| `src/MkRgb.Hardware` | Talks to OpenRGB and LibreHardwareMonitor. |
+| `src/MkRgb.Service` | Windows service `MkRgbHardware`. Reads sensors and controls fans, with its own safety checks. |
+| `src/MkRgb.App` | Tray app, render thread, and the interface in `ui/` (plain HTML, CSS and JavaScript with three.js in WebView2). |
 
-The portable ZIP runs monitoring and editing without installation. Privileged motherboard access and persistent cooling need the installed service. Unsupported or blocked sensors are shown as unavailable. MK RGB does not change Windows driver-security settings.
+A device is only sent a frame that visibly differs from its last one, and a still picture lets the render thread sleep completely. Closing the window removes the whole interface from memory.
 
-Closing the window sends the app to the tray. Use the tray's **Exit** command to exit the desktop process. Cooling remains owned by the service. **Ctrl+Alt+M** cycles profiles.
+Sensor history is one file per day in `%LOCALAPPDATA%\MK RGB\history`. Settings are in `studio.json` next to it. Settings and history from version 0.1 are read once and never changed.
 
-## Build
+## Performance
 
-Install the .NET SDK pinned in `global.json`, then:
+Measured on a Ryzen 5 9600X with an RTX 3060 Ti. Percentages are of one processor core.
+
+| | 1.0.3 | 1.1.0 |
+| --- | --- | --- |
+| One reading of all sensors (without administrator rights) | 32 ms of processor time, 97 ms wait | 3.9 ms, 4.5 ms wait |
+| Hardware service, window closed | 3.2% | 1.6% (1.1% in 1.1.1) |
+| Window open on Lights | 80%, 52 pictures a second | 34%, 60 pictures a second |
+
+- An empty window that only changes color 60 times a second already costs 26% in the browser part, against 39% with the whole 3D PC in the same run.
+- Asking the NVIDIA driver for the share of the power limit takes 15 ms of processor time, and each PCIe speed takes a 31 ms wait. These and the load of each graphics engine are read every 10 seconds, or every second while the Sensors page is open. Drives and memory sticks warm up slowly, but reading two of each takes 18 ms, more than half of what is left. They are read every 10 seconds too, and every second while the Sensors page is open or a fan curve is on. Processor, graphics card and motherboard temperatures and all fan speeds are always read every second.
+- A graphics card's few LEDs cost OpenRGB more than all other devices together, about 5 ms of processor time a picture. In 1.1.2 a card gets at most 30 pictures a second, which took OpenRGB from 20% to 14% with a moving effect on five devices.
+
+## Build and test
+
+Needs the .NET 10 SDK.
 
 ```powershell
-dotnet restore MkRgb.slnx --locked-mode
-dotnet build MkRgb.slnx -c Release
-dotnet test tests/MkRgb.Tests/MkRgb.Tests.csproj -c Release
-dotnet run --project src/MkRgb.Desktop
+dotnet test tests/MkRgb.Tests -c Release
 ```
 
-Create the self-contained EXE installer, MSI, and portable ZIP with WiX 6.0.2:
+To try the interface without hardware, start the app with made-up lights and open <http://localhost:5178>:
 
 ```powershell
-dotnet tool install wix --version 6.0.2 --tool-path .tools
-./scripts/package.ps1 -Wix "$PWD/.tools/wix.exe"
+dotnet run --project src/MkRgb.App -c Release -- --simulate --data .\artifacts\try --dev 5178
 ```
 
-The packaging script downloads a checksum-pinned OpenRGB 1.1 archive. Generated files are under `artifacts/`, excluded from Git. Releases must also include the matching third-party source archives described in [notices](THIRD-PARTY-NOTICES.md).
+`tests/ui-check.js` clicks through the whole interface. Copy it into the built `ui` folder and follow the note at its top.
 
-## Documentation
+`scripts/package.ps1` makes the installer. It needs WiX 6.0.2. Add `-NoSources` to skip downloading the source code of the bundled programs, which a public release must include.
 
-- [Architecture and local API](docs/architecture.md)
-- [Install and recovery](docs/installation.md)
-- [Compatibility and cooling recovery](docs/compatibility.md)
-- [Validation record](docs/validation.md)
-- [Contribution guide](CONTRIBUTING.md)
-- [Security reporting](SECURITY.md)
+## License
 
-Original MK RGB code is GPL-3.0-only. OpenRGB, LibreHardwareMonitor, and other dependencies retain their licenses. No account, subscription, or cloud service is required for core operation.
+GPL-3.0-only. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

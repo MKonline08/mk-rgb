@@ -10,6 +10,8 @@ public sealed class HardwareHub(string directory) : ISensorProvider, IFanControl
     readonly Dictionary<string, (IFanController Owner, string Native)> channels = [];
     readonly Dictionary<string, (IFanController Owner, string Native)> owned = [];
     static string Prefix(object adapter) => "extension:" + adapter.GetType().Assembly.GetName().Name + ":" + adapter.GetType().FullName + ":";
+    public TimeSpan SlowEvery { get => builtin.SlowEvery; set => builtin.SlowEvery = value; }
+    public TimeSpan DrivesEvery { get => builtin.DrivesEvery; set => builtin.DrivesEvery = value; }
     public HardwareSnapshot Read()
     {
         var snapshot = builtin.Read();

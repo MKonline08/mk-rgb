@@ -8,7 +8,13 @@ public sealed class Sensors : ISensorProvider, IFanController, IDisposable
 {
     readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true, IsMemoryEnabled = true, IsControllerEnabled = true, IsStorageEnabled = true, IsPsuEnabled = true, IsBatteryEnabled = true };
     readonly Dictionary<string, IControl> controls = []; readonly Dictionary<string, IControl> owned = [];
+    readonly Dictionary<IHardware, GpuReader?> gpus = [];
     readonly object sync = new(); bool opened; string? openError;
+    readonly Dictionary<IHardware, long> restedAt = [];
+    /// <summary>How often the few slow graphics card readings are refreshed.</summary>
+    public TimeSpan SlowEvery { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>How often drives and memory sticks are read. They warm up slowly, but asking them is most of the work.</summary>
+    public TimeSpan DrivesEvery { get; set; } = TimeSpan.FromSeconds(10);
     public Sensors()
     {
         try
@@ -34,7 +40,16 @@ public sealed class Sensors : ISensorProvider, IFanController, IDisposable
             {
                 try
                 {
-                    h.Update();
+                    if (!gpus.TryGetValue(h, out var gpu)) gpus[h] = gpu = GpuReader.For(h);
+                    if (gpu != null) gpu.Update(SlowEvery);
+                    else if (!Slow(h)) h.Update();
+                    else if (Environment.TickCount64 is var tick && (!restedAt.TryGetValue(h, out var last) || tick - last >= DrivesEvery.TotalMilliseconds - 100))
+                    {
+                        // Only a reading that worked counts, so a failed one is tried again next time.
+                        restedAt.Remove(h);
+                        h.Update();
+                        restedAt[h] = tick;
+                    }
                     var id = h.Identifier.ToString();
                     devices.Add(new(id, h.Name, h.HardwareType.ToString(), Capability.Monitor, 0, [], "Monitoring", false));
                     foreach (var s in h.Sensors)
@@ -50,7 +65,7 @@ public sealed class Sensors : ISensorProvider, IFanController, IDisposable
                             SensorType.Control => (SensorKind.Control, "%"),
                             _ => (SensorKind.Other, s.SensorType.ToString())
                         };
-                        double? reading = s.Value;
+                        double? reading = gpu != null ? gpu.Value(s) : s.Value;
                         if (kind == SensorKind.Temperature && (reading <= 0 || reading > 150))
                             reading = null;
                         sensors.Add(new(s.Identifier.ToString(), s.Name, kind, reading, unit, now, id));
@@ -74,6 +89,7 @@ public sealed class Sensors : ISensorProvider, IFanController, IDisposable
             return new(devices, sensors, fans, warnings, now);
         }
     }
+    static bool Slow(IHardware h) => h.HardwareType == HardwareType.Storage || h.HardwareType == HardwareType.Memory && h.Sensors.Any(s => s.SensorType == SensorType.Temperature);
     public void SetDuty(string id, double duty)
     {
         lock (sync)
