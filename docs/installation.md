@@ -1,6 +1,6 @@
 # Installation
 
-Get **MK-RGB-1.1.2-Setup.exe** from the Releases page and compare it with `SHA256SUMS.txt` if you like. The installer is not signed, so Windows may warn about it.
+Get **MK-RGB-1.1.3-Setup.exe** from the Releases page and compare it with `SHA256SUMS.txt` if you like. The installer is not signed, so Windows may warn about it.
 
 It installs:
 

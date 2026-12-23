@@ -296,6 +296,22 @@ public sealed class Studio : IDisposable
             try { await Task.Delay(400, life.Token); } catch (OperationCanceledException) { return; }
         }
     }
+    /// <summary>Only at the start and when you ask for it. An app you open later is yours to use.</summary>
+    volatile bool clearOthers = true;
+    async Task<List<string>> CloseOthers()
+    {
+        if (!clearOthers) return [];
+        clearOthers = false;
+        if (simulated || !settings.CloseOthers) return [];
+        var keep = settings.KeepOpen;
+        var (closed, stuck) = await RgbApps.CloseAsync(RgbApps.All.Where(a => !keep.Contains(a.Id)), TimeSpan.FromSeconds(3), life.Token);
+        if (closed.Count > 0)
+        {
+            Notify?.Invoke($"Closed {string.Join(", ", closed)}, because two apps can't control the same lights. You can change this in Settings.");
+            await Task.Delay(1500, life.Token); // Windows needs a moment to let go of the devices.
+        }
+        return stuck.Count == 0 ? [] : [$"MK RGB could not close {string.Join(", ", stuck)}. Close it yourself, then press Look again."];
+    }
     void Say(string p, string m) { phase = p; message = m; Changes(false); }
     async Task Scan()
     {
@@ -303,9 +319,9 @@ public sealed class Studio : IDisposable
         try
         {
             Say("scanning", "Looking for your lights…");
-            List<string> found = [];
+            var found = await CloseOthers();
             if (!simulated)
-                try { found = await PipeClient.Call<List<string>>("startRgb", timeout: 130_000, token: life.Token); }
+                try { found.AddRange(await PipeClient.Call<List<string>>("startRgb", timeout: 130_000, token: life.Token)); }
                 catch (Exception e) when (e is IOException or OperationCanceledException or TimeoutException && !life.IsCancellationRequested) { found.Add("The hardware service isn't answering, so memory and motherboard lights may be missing."); }
             Dictionary<string, Dictionary<string, int>> saved;
             lock (sync) saved = settings.Devices.Where(d => d.Value.Zones.Count > 0).ToDictionary(d => d.Key, d => new Dictionary<string, int>(d.Value.Zones));
@@ -463,7 +479,7 @@ public sealed class Studio : IDisposable
             }, Json.Reply);
         }
     }
-    static readonly HashSet<string> Editable = ["brightness", "lightsOn", "fps", "startWithWindows", "startInTray", "lightsOffWhenLocked", "fahrenheit", "reducedMotion", "retentionDays", "playlist", "playlistMinutes", "playlistOn", "apiEnabled", "apiPort", "rules", "alerts", "sensorNames", "pinned", "recentColors", "awayMinutes", "shortcuts", "checkUpdates"];
+    static readonly HashSet<string> Editable = ["brightness", "lightsOn", "fps", "startWithWindows", "startInTray", "lightsOffWhenLocked", "fahrenheit", "reducedMotion", "retentionDays", "playlist", "playlistMinutes", "playlistOn", "apiEnabled", "apiPort", "rules", "alerts", "sensorNames", "pinned", "recentColors", "awayMinutes", "shortcuts", "checkUpdates", "closeOthers", "keepOpen", "askedForLights"];
     /// <summary>Runs one request from the interface: {"id":1,"m":"method","a":{…}}.</summary>
     public async Task<string> Call(string request)
     {
@@ -554,11 +570,17 @@ public sealed class Studio : IDisposable
                     if (a.ContainsKey("apiEnabled") || a.ContainsKey("apiPort")) StartApi();
                     if (a.ContainsKey("startWithWindows") || a.ContainsKey("startInTray")) ApplyStartup();
                     if (a.ContainsKey("shortcuts")) ShortcutsChanged?.Invoke();
+                    if (a.ContainsKey("closeOthers") && settings.CloseOthers) { clearOthers = true; phase = "scanning"; nextTry = 0; }
                     if (a.ContainsKey("playlistOn")) playlistAt = Environment.TickCount64;
                     Changes();
                     return null;
                 }
-            case "scan": phase = "scanning"; nextTry = 0; return null;
+            case "scan": clearOthers = true; phase = "scanning"; nextTry = 0; return null;
+            case "others":
+                {
+                    var open = simulated ? [] : RgbApps.Open();
+                    return RgbApps.All.Select(x => new { x.Id, x.Name, x.Cools, Open = open.Contains(x) });
+                }
             case "identify":
                 if (!devices.Any(d => d.Id == Text("id") && d.LedCount > 0)) throw new InvalidOperationException("Set up this device's LEDs first.");
                 lights.Identify(Text("id"));

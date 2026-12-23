@@ -121,6 +121,7 @@ public sealed class SettingsStore(string directory)
         Range(s.Brightness, 0, 1, "Brightness"); Range(s.Fps, 10, 120, "Frame rate"); Range(s.RetentionDays, 1, 90, "History days");
         Range(s.PlaylistMinutes, 1, 1440, "Playlist minutes"); Range(s.ApiPort, 1024, 65535, "Port"); Range(s.AwayMinutes, 0, 1440, "Minutes away");
         if (s.Shortcuts.Any(x => x.Key.Length > 20 || x.Value is null || x.Value.Length > 40)) throw new InvalidDataException("That shortcut is not valid.");
+        if (s.KeepOpen is null || s.KeepOpen.Count > 100 || s.KeepOpen.Any(x => x is null || x.Length > 40)) throw new InvalidDataException("The list of other RGB apps is not valid.");
         if (s.Window is null || s.Window.Length is not (0 or 5)) s.Window = [];
         foreach (var c in s.RecentColors) _ = Rgb.Parse(c);
         foreach (var d in s.Devices.Values)

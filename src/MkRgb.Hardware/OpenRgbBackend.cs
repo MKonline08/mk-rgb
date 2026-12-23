@@ -18,9 +18,9 @@ public sealed class OpenRgbBackend(string executable, string configuration) : IA
             List<string> warnings = [];
             // Other RGB apps can hold USB devices exclusively, which hides them from OpenRGB.
             // Warn instead of refusing to start: most devices still work, and fan-only tools never conflict.
-            var conflicts = Sensors.Conflicts().Where(name => !name.Equals("FanControl", StringComparison.OrdinalIgnoreCase)).ToList();
-            if (conflicts.Count > 0)
-                warnings.Add("Other RGB software is running (" + string.Join(", ", conflicts) + "). It can hide devices from MK RGB; close it and press Find devices again if something is missing.");
+            var others = RgbApps.Open();
+            if (others.Count > 0)
+                warnings.Add("Other RGB software is open (" + string.Join(", ", others.Select(a => a.Name)) + "). It can hide devices or change their colors. Close it and press Look again, or let MK RGB close it: Settings, Other RGB apps.");
             if (!PawnIoInstalled())
                 warnings.Add("The PawnIO driver is not installed, so RAM and some motherboard RGB cannot be detected. Press Install PawnIO on the Devices page (or rerun the MK RGB Setup EXE), then restart your PC.");
             if (await Listening(token)) return warnings;

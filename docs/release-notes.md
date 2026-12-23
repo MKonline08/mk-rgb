@@ -1,8 +1,12 @@
-Download **MK-RGB-1.1.2-Setup.exe** below. It installs everything and updates an older version. The installer is not signed. Checksums are in SHA256SUMS.txt.
+Download **MK-RGB-1.1.3-Setup.exe** below. It installs everything and updates an older version. The installer is not signed. Checksums are in SHA256SUMS.txt.
 
-MK RGB is rebuilt from scratch.
+**New in 1.1.3**
+- On the first start it asks what is plugged into the motherboard's light headers. Fans and strips there stay dark until the app knows how many lights they have. The Lights page reminds you of the ones you skipped.
+- It closes other RGB apps when it starts and when you press Look again, because two apps can't control the same lights. Unsaved changes in them can be lost. Turn it off, or pick the apps, in Settings. Apps that can also run fans or a pump, such as iCUE and NZXT CAM, stay open until you choose them.
 
-**New**
+MK RGB 1.1 is rebuilt from scratch.
+
+**New since 0.1**
 - A live 3D view of a PC that shows your lights, also on every scene card
 - 20 effects, layers, a different look per device and painting single lights
 - Scenes, automatic rules, `Ctrl+K` search and shortcuts you can change
@@ -24,6 +28,6 @@ With the window open, the 3D view needs about 890 MB of memory. Closing the wind
 - No more black window when Windows starts
 - The sensor history no longer grows to several GB
 
-**Not in this version**: the node and timeline editors, lighting plugins, online presets, the desktop overlay, the button that closes other RGB apps, and the portable ZIP.
+**Not in this version**: the node and timeline editors, lighting plugins, online presets, the desktop overlay, and the portable ZIP.
 
-**Not tested yet**: changing real fans, music effects with real sound, sleep and lock.
+**Not tested yet**: closing RGB apps other than Armoury Crate, changing real fans, music effects with real sound, sleep and lock.

@@ -154,3 +154,4 @@ details>summary{cursor:pointer;color:var(--soft);list-style:none;display:flex;al
 @media(max-height:720px){.wheel{width:150px;height:150px}.page{padding-top:20px}}
 .calm *,.calm *:before,.calm *:after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
+.todo{margin-top:10px;background:#3a2a17;color:#ffd9b0}
