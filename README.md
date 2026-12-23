@@ -12,6 +12,10 @@ Lights, sensors and fans for Windows PCs in one app, with a live 3D view of your
 - **Fans**: fixed speeds or temperature curves. A fan must pass a test before it can be controlled, and a hot PC or a lost sensor always means full speed.
 - **Rules**: switch scenes by program, time, temperature or battery. Your own scene comes back afterwards.
 
+On the first start it asks what is plugged into the motherboard's light headers, because fans and strips can't tell how many lights they have.
+
+Two apps can't control the same lights, so MK RGB closes other RGB apps (SignalRGB, Armoury Crate, Synapse, G HUB and more) when it starts and when you press Look again. Unsaved changes in them can be lost. Apps that can also run fans or a pump, such as iCUE and NZXT CAM, stay open until you choose them. Turn it off, or pick the apps, in Settings.
+
 `Ctrl+K` finds anything. `Ctrl+Alt+M` goes to the next scene. `Ctrl+Alt+L` turns the lights on or off. You can change these, and add keys for brightness, in Settings. The lights can also turn off while you are away.
 
 Nothing is sent anywhere. The only exception is the check for a new version, which asks GitHub and is off until you turn it on or press the button.

@@ -1,6 +1,6 @@
 import { S, on, connect, call, run, h, icon, btn, toggle, slider, dialog, toast, deviceName } from './core.js';
 import { mountLights, history, useEffect, pick } from './lights.js';
-import { mountScenes, mountDevices, mountSensors, mountFans, mountRules, mountSettings } from './pages.js';
+import { mountScenes, mountDevices, mountSensors, mountFans, mountRules, mountSettings, unset, setUpAll } from './pages.js';
 
 const PAGES = [['lights', 'Lights', mountLights], ['scenes', 'Scenes', mountScenes], ['devices', 'Devices', mountDevices], ['sensors', 'Sensors', mountSensors], ['fans', 'Fans', mountFans], ['rules', 'Rules', mountRules], ['settings', 'Settings', mountSettings]];
 const LOGO = `<svg class="mark" viewBox="12 2 40 60" aria-hidden="true"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#ff1f4f"/><stop offset=".3" stop-color="#ff3b1f"/><stop offset=".75" stop-color="#ff7a00"/><stop offset="1" stop-color="#ffa41f"/></linearGradient><linearGradient id="b" x2="0" y2="1"><stop stop-color="#ff8a00"/><stop offset="1" stop-color="#ffd54a"/></linearGradient></defs><path fill="url(#a)" d="M32,4 C35,12 44,17 47.5,27 C51,38 48.5,50 40.5,56 C36,59.5 28,59.5 23.5,56 C15.5,50 13.5,40 17.5,30.5 C19.5,25.5 22.5,22.5 23.5,17.5 C25.5,22.5 26.5,26 28.5,27.5 C27.5,19.5 28.5,11.5 32,4 Z"/><path fill="url(#b)" d="M32,17 C35.5,24.5 42.5,29.5 42.5,40 C42.5,49.5 37.5,55.5 32,55.5 C26.5,55.5 21.5,50.5 21.5,43 C21.5,37 25.5,33 26.5,28 C27.5,32 29.5,34 31,35 C30,29 30,23 32,17 Z"/><path fill="#fff3c4" d="M32,29 C34.5,34.5 39.5,38 39.5,44.5 C39.5,50 36.5,53.5 32,53.5 C27.5,53.5 24.5,50 24.5,45.5 C24.5,41.5 27.5,39.5 28.5,36 C29.5,38.5 30.5,39.5 31.5,40 C30.5,36.5 30.5,32.5 32,29 Z"/></svg>`;
@@ -51,4 +51,7 @@ function palette() {
 addEventListener('keydown', e => { if (!e.ctrlKey || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'k') { e.preventDefault(); if (!document.querySelector('.veil')) palette(); } if (['INPUT'].includes(e.target.tagName) && e.target.type === 'text') return; if (k === 'z' && !e.shiftKey) { e.preventDefault(); history.undo(); } if (k === 'y' || k === 'z' && e.shiftKey) { e.preventDefault(); history.redo(); } });
 addEventListener('hashchange', go);
 addEventListener('contextmenu', e => e.preventDefault());
-connect().then(() => { shell(); go(); calm(); }).catch(e => { app.replaceChildren(h('p', { style: { padding: '40px' } }, 'MK RGB could not start its interface. ' + (e.message ?? ''))); });
+/** Once, on the first start: ask what is plugged into the motherboard. Afterwards the Lights page keeps a small reminder. */
+let asked = false;
+const welcome = () => { if (asked || S.phase !== 'ready' || S.settings.askedForLights || !unset().length || document.querySelector('.veil')) return; asked = true; setUpAll(); };
+connect().then(() => { shell(); go(); calm(); on('state', welcome); welcome(); }).catch(e => { app.replaceChildren(h('p', { style: { padding: '40px' } }, 'MK RGB could not start its interface. ' + (e.message ?? ''))); });

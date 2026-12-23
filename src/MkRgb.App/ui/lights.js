@@ -1,5 +1,6 @@
 import { S, on, call, run, h, icon, btn, slider, toggle, select, toast, menu, clone, deviceName, sensorName, effect, layerId, sceneNow, gradient, editing, dialog, reduced } from './core.js';
 import { Stage } from './stage.js';
+import { unset, setUpAll } from './pages.js';
 
 let stage, box, target = '', index = 0, color = 0, undo = [], redo = [], group = 'All', wheelOpen = true;
 const scene = () => sceneNow();
@@ -144,19 +145,20 @@ export function mountLights(root) {
   box = { undo: btn('', history.undo, { ic: 'undo', cls: 'sm sq quiet', title: 'Undo (Ctrl+Z)' }), redo: btn('', history.redo, { ic: 'redo', cls: 'sm sq quiet', title: 'Redo (Ctrl+Y)' }) };
   const canvas = h('canvas', { 'aria-label': 'Your PC, showing its live colors' }), tip = h('div.tip');
   box.name = h('input', { maxLength: 80, 'aria-label': 'Scene name', spellcheck: false, onchange: () => { const v = box.name.value.trim(); if (v) edit(s => { s.name = v; }); else box.name.value = scene().name; }, onkeydown: e => e.key === 'Enter' && box.name.blur() }); box.name.type = 'text';
-  box.chips = h('div.chips'); box.side = h('section.side', { 'aria-label': 'Effect controls' }); box.wait = h('div', { style: { marginTop: '26px' } });
+  box.chips = h('div.chips'); box.side = h('section.side', { 'aria-label': 'Effect controls' }); box.wait = h('div', { style: { marginTop: '26px' } }); box.todo = h('div');
+  const todo = () => { const n = unset().length; if (box.todo.dataset.n === String(n)) return; box.todo.dataset.n = n; box.todo.replaceChildren(...(n ? [h('button.chip.todo', { onclick: setUpAll }, `${n} motherboard light plug${n === 1 ? ' is' : 's are'} not set up yet`)] : [])); };
   box.fx = h('div.fx', { onwheel: e => { if (!e.deltaX) { box.fx.scrollBy({ left: e.deltaY * 1.6 }); } } });
   box.tabs = h('div.tabs', {}, ['All', 'Calm', 'Motion', 'Nature', 'Live'].map(g => h('button', { 'data-g': g, onclick: () => { group = g; tiles(); } }, g)));
   const dock = h('section.dock', { 'aria-label': 'Effects' }, box.tabs, box.fx);
-  root.append(h('div.stage', {}, canvas), h('div.hud', {}, h('div.who', {}, h('div.title', {}, box.name), box.chips, box.wait), box.side, dock), tip);
+  root.append(h('div.stage', {}, canvas), h('div.hud', {}, h('div.who', {}, h('div.title', {}, box.name), box.chips, box.todo, box.wait), box.side, dock), tip);
   try { stage = new Stage(canvas, { onPick: id => pick(id), onHover: (id, x, y) => { const d = S.devices.find(d => d.id === id); tip.classList.toggle('on', !!d); if (d) { tip.textContent = deviceName(d); tip.style.left = x + 'px'; tip.style.top = y + 'px'; } } }); }
   catch { stage = null; canvas.replaceWith(h('div.empty', {}, h('p', {}, 'The 3D view needs graphics acceleration. Everything else works without it.'))); }
   window.__stage = stage;
   if (stage) { stage.pad = { left: 0, right: 324, bottom: 190, top: 70 }; }
   let lastChip = 0; const panels = new Panels();
-  const stops = [on('frame', p => { stage?.show(p); if (performance.now() - lastChip > 90) { lastChip = performance.now(); paintChips(p); } }), on('state', () => { sync(); draw(false); }), on('values', spin), on('preview', p => panels.show(p, box.fx))];
+  const stops = [on('frame', p => { stage?.show(p); if (performance.now() - lastChip > 90) { lastChip = performance.now(); paintChips(p); } }), on('state', () => { sync(); draw(false); todo(); }), on('values', spin), on('preview', p => panels.show(p, box.fx))];
   const seen = () => { const hidden = document.hidden; hidden ? stage?.stop() : stage?.start(); call('previews', { on: !hidden }).catch(() => { }); }; document.addEventListener('visibilitychange', seen);
-  sync(); draw(); stage?.resize(); stage?.select(target); if (S.rgb) { stage?.show(S.rgb); paintChips(S.rgb); } spin(); seen();
+  sync(); draw(); todo(); stage?.resize(); stage?.select(target); if (S.rgb) { stage?.show(S.rgb); paintChips(S.rgb); } spin(); seen();
   return () => { stops.forEach(f => f()); document.removeEventListener('visibilitychange', seen); stage?.dispose(); stage = box = null; call('previews', { on: false }).catch(() => { }); };
 }
 /** Builds your own devices into a 3D view. */

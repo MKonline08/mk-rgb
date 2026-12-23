@@ -152,6 +152,12 @@ public record AppSettings
     /// <summary>Keyboard shortcuts that work in every program. An empty text turns one off.</summary>
     public Dictionary<string, string> Shortcuts { get; set; } = new() { ["next"] = "Ctrl+Alt+M", ["toggle"] = "Ctrl+Alt+L", ["brighter"] = "", ["dimmer"] = "" };
     public bool CheckUpdates { get; set; }
+    /// <summary>Closes other lighting apps when MK RGB starts, except the ones in KeepOpen.</summary>
+    public bool CloseOthers { get; set; } = true;
+    /// <summary>Ids of apps that are never closed. At first the ones that can also run fans or a pump.</summary>
+    public List<string> KeepOpen { get; set; } = ["icue", "nzxt", "msi", "lianli", "thermaltake", "coolermaster"];
+    /// <summary>The question what is plugged into the motherboard was shown once.</summary>
+    public bool AskedForLights { get; set; }
     /// <summary>Where the window was: left, top, width, height, and 1 when it filled the screen.</summary>
     public int[] Window { get; set; } = [];
     public bool Fahrenheit { get; set; }
