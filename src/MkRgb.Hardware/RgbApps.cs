@@ -55,10 +55,11 @@ public static class RgbApps
             // Most of these only hide next to the clock when their window closes, and some have no window at all.
             for (var until = Environment.TickCount64 + (asked ? patience.TotalMilliseconds : 0); Environment.TickCount64 < until && mine.Any(Running);) await Task.Delay(100, token);
             foreach (var p in mine.Where(Running)) try { p.Kill(); } catch (Exception e) when (e is InvalidOperationException or Win32Exception) { }
-            for (var until = Environment.TickCount64 + 2000; Environment.TickCount64 < until && mine.Any(Running);) await Task.Delay(100, token);
         }
         finally { foreach (var p in mine) p.Dispose(); }
+        // On a busy PC, Windows still lists a program for a moment after it ended.
         var left = Open(open);
+        for (var until = Environment.TickCount64 + 5000; Environment.TickCount64 < until && left.Count > 0; left = Open(open)) await Task.Delay(100, token);
         return ([.. open.Except(left).Select(a => a.Name)], [.. left.Select(a => a.Name)]);
     }
     static bool Running(Process p) { try { return !p.HasExited; } catch (Exception e) when (e is InvalidOperationException or Win32Exception) { return Process.GetProcesses().Any(x => { using (x) return x.Id == p.Id; }); } }

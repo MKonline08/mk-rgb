@@ -22,8 +22,8 @@ public class RgbAppsTests
         {
             Assert.Equal([closing, staying], RgbApps.Open([closing, staying]));
             var (closed, stuck) = await RgbApps.CloseAsync([closing], TimeSpan.FromSeconds(1), default);
-            Assert.Equal([closing.Name], closed);
             Assert.Empty(stuck);
+            Assert.Equal([closing.Name], closed);
             Assert.True(a.HasExited);
             Assert.False(b.HasExited);
             Assert.Equal([staying], RgbApps.Open([closing, staying]));
