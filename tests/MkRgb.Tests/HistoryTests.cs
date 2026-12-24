@@ -90,14 +90,48 @@ public sealed class HistoryTests : IDisposable
         Assert.InRange(left.Count, 7, 9);
         Assert.Equal(0, left[^1].Average);
     }
+    static string[][] Export(History h, Func<string, string>? title = null, int most = 20_000)
+    {
+        var text = new StringWriter(); h.Export(text, title, most);
+        return [.. text.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r').Split(','))];
+    }
     [Fact]
-    public void ExportHoldsEveryReading()
+    public void ExportIsATableWithEveryReading()
     {
         using var h = new History(folder);
-        Fill(h, 700);
-        var text = new StringWriter();
-        h.Export(text);
-        Assert.Equal(1 + 700 * 3 + Enumerable.Range(0, 700).Count(t => t % 50 >= 10), text.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Fill(h, 1500);
+        var rows = Export(h, id => id == "/still" ? "Still, \"warm\"" : id.Trim('/').Replace(",\"quoted\"", ""));
+        Assert.Equal(["Time", "\"Still", " \"\"warm\"\"\"", "smooth", "noisy", "gaps"], rows[0]);
+        Assert.Equal(1501, rows.Length);
+        for (var t = 0; t < 1500; t++)
+        {
+            var r = rows[t + 1];
+            Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(Start + t * 1000L).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), r[0]);
+            for (var s = 0; s < 4; s++)
+                if (float.IsNaN(Value(s, t))) Assert.Equal("", r[s + 1]);
+                else Assert.Equal(Value(s, t), double.Parse(r[s + 1], System.Globalization.CultureInfo.InvariantCulture), .00051);
+        }
+    }
+    [Fact]
+    public void ALongExportHasFewerRowsWithAverages()
+    {
+        using var h = new History(folder);
+        for (var t = 0; t < 6000; t++) h.Add(Start + t * 1000L, ["/x", "/never"], [t % 60, float.NaN]);
+        var rows = Export(h, null, 101);
+        Assert.Equal(["Time", "/x"], rows[0]); // A sensor without readings gets no column.
+        Assert.Equal(101, rows.Length);
+        Assert.All(rows[1..], r => Assert.Equal("29.5", r[1]));
+        using var empty = new History(Path.Combine(folder, "empty")); Assert.Single(Export(empty));
+    }
+    [Fact]
+    public async Task RecordingGoesOnDuringAnExport()
+    {
+        using var h = new History(folder);
+        Fill(h, 2000); var written = 0;
+        var exports = Task.Run(() => { while (Volatile.Read(ref written) == 0) { var rows = Export(h); Assert.True(rows.Length > 2000); Assert.Equal(rows.Length, rows.Select(r => r[0]).Distinct().Count()); } });
+        Fill(h, 4000, 2000); Volatile.Write(ref written, 1);
+        await exports;
+        Assert.Equal(6001, Export(h).Length);
     }
     [Fact]
     public async Task ReadingWhileRecordingIsSafe()

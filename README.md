@@ -8,6 +8,8 @@ Lights, sensors and fans for Windows PCs in one app, with a live 3D view of your
 ![The Scenes page](docs/scenes.jpg)
 
 - **Lights**: 20 effects, layers, a different look per device, single-light painting, scenes and automatic scene changes. Effects can follow music, the screen, a temperature or Counter-Strike 2.
+- **Your PC in 3D**: the 3D view follows your parts, such as the graphics card, memory sticks and many liquid coolers. Whatever it can't recognize gets a plain part.
+- **Cooler screens**: on some coolers with a screen, pick from looping videos and ready-made screens with temperatures or a clock, show your own picture, GIF or video, or build your own screen in the editor. See [which ones](docs/cooler-screens.md). This part is new and not tried on real coolers yet.
 - **Sensors**: every sensor once a second, charts up to the length of your history, warnings, and spreadsheet export.
 - **Fans**: fixed speeds or temperature curves. A fan must pass a test before it can be controlled, and a hot PC or a lost sensor always means full speed.
 - **Rules**: switch scenes by program, time, temperature or battery. Your own scene comes back afterwards.

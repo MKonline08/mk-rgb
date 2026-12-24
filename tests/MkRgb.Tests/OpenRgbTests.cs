@@ -47,6 +47,20 @@ public class OpenRgbTests
         Assert.Throws<IOException>(() => client.Write("removed", []));
     }
     [Fact]
+    public async Task LookingAgainAsksOpenRgbToSearchTheHardware()
+    {
+        await using var server = new FixtureServer(withDevice: true);
+        await using var client = new OpenRgb(server.Port);
+        // It has only just been started, so it is looking already.
+        Assert.False(await client.SearchAsync(CancellationToken.None));
+        Assert.Single(await client.DiscoverAsync(CancellationToken.None));
+        Assert.True(await client.SearchAsync(CancellationToken.None));
+        await WaitUntil(() => server.Searches == 1);
+        Assert.True(client.NeedsDiscovery);
+        Assert.Single(await client.DiscoverAsync(CancellationToken.None));
+        Assert.Equal(1, server.Connections);
+    }
+    [Fact]
     public async Task IdenticalControllersAreBothDiscoveredWithDistinctIds()
     {
         await using var server = new FixtureServer(duplicate: true);
@@ -71,6 +85,7 @@ public class OpenRgbTests
         readonly bool withDevice;
         public System.Collections.Concurrent.ConcurrentQueue<byte[]> Frames { get; } = new();
         public int DirectSelections { get; private set; }
+        public int Searches { get; private set; }
         public TcpClient? Connection { get; private set; }
         public int Connections { get; private set; }
         public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -93,6 +108,7 @@ public class OpenRgbTests
                         if (id == 0) await Packet(stream, id, BitConverter.GetBytes(duplicate ? 2u : withDevice ? 1u : 0u));
                         if (id == 1) await Packet(stream, id, Device(withDevice));
                         if (id == 1100) DirectSelections++;
+                        if (id == 140) { Searches++; await Packet(stream, 100, []); }
                         if (id == 1050) Frames.Enqueue(body);
                     }
                 }

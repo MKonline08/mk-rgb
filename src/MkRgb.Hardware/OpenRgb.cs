@@ -78,6 +78,19 @@ public sealed class OpenRgb(int port = 6743) : IRgbHub
         catch { client?.Dispose(); client = null; dirty = true; throw; }
         finally { gate.Release(); }
     }
+    /// <summary>OpenRGB looks at the hardware only once, when it starts. Without a connection it has only just been started.</summary>
+    public async Task<bool> SearchAsync(CancellationToken token)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            if (client is not { Connected: true } || stream is null) return false;
+            await Send(0, 140, [], token);
+            return dirty = true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { dirty = true; return false; }
+        finally { gate.Release(); }
+    }
     /// <summary>Sends one frame, three bytes per LED. Reuses its buffer and only blocks while the socket accepts it.</summary>
     public void Write(string id, ReadOnlySpan<byte> rgb)
     {

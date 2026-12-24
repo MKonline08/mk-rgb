@@ -27,7 +27,10 @@ sealed class DevHost : IDisposable, IHost
         var path = Path.GetFullPath(Path.Combine(folder, q.Path == "/" ? "index.html" : q.Path.TrimStart('/')));
         if (!path.StartsWith(folder + Path.DirectorySeparatorChar) || !File.Exists(path)) return new(404);
         var type = Path.GetExtension(path) switch { ".html" => "text/html; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8", ".svg" => "image/svg+xml", _ => "application/octet-stream" };
-        return new(200, Type: type, Bytes: await File.ReadAllBytesAsync(path));
+        var bytes = await File.ReadAllBytesAsync(path);
+        // The real window talks to the app without any connection, so its page doesn't allow one.
+        if (path.EndsWith("index.html")) bytes = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("connect-src 'self'", $"connect-src 'self' ws://localhost:{server.Port}"));
+        return new(200, Type: type, Bytes: bytes);
     }
     async Task Talk(WebSocket socket)
     {
@@ -43,7 +46,7 @@ sealed class DevHost : IDisposable, IHost
             {
                 var n = 0;
                 ValueWebSocketReceiveResult r;
-                do { r = await socket.ReceiveAsync(buffer.AsMemory(n), default); n += r.Count; } while (!r.EndOfMessage);
+                do { if (n == buffer.Length) return; r = await socket.ReceiveAsync(buffer.AsMemory(n), default); n += r.Count; } while (!r.EndOfMessage);
                 if (r.MessageType == WebSocketMessageType.Close) return;
                 var text = Encoding.UTF8.GetString(buffer, 0, n);
                 _ = Task.Run(async () => Post(await studio.Call(text)));

@@ -7,6 +7,8 @@ public interface IRgbHub : IAsyncDisposable
 {
     bool NeedsDiscovery { get; }
     Task<List<Device>> DiscoverAsync(CancellationToken token);
+    /// <summary>Looks at the hardware again, for something that was plugged in just now. False when that is not needed.</summary>
+    Task<bool> SearchAsync(CancellationToken token);
     Task ResizeAsync(string id, int zone, int count, CancellationToken token);
     void Write(string id, ReadOnlySpan<byte> rgb);
 }
@@ -18,6 +20,7 @@ public sealed class SimulatedRgb(List<Device> devices) : IRgbHub
     public Action<string>? Written { get; init; }
     public bool NeedsDiscovery { get; set; } = true;
     public Task<List<Device>> DiscoverAsync(CancellationToken token) { NeedsDiscovery = false; return Task.FromResult(devices.ToList()); }
+    public Task<bool> SearchAsync(CancellationToken token) => Task.FromResult(false);
     public Task ResizeAsync(string id, int zone, int count, CancellationToken token)
     {
         var i = devices.FindIndex(d => d.Id == id);

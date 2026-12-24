@@ -41,6 +41,8 @@ public sealed class Lights : IDisposable
     volatile SceneStrip? scenes;
     public event Action<byte[]>? PreviewPicture, ScenePicture;
     public event Action? Lost;
+    /// <summary>An error nobody expected, for the log.</summary>
+    public event Action<Exception>? Trouble;
     public long FramesDrawn, FramesSent;
     /// <summary>Stopwatch ticks spent drawing, for the performance page.</summary>
     public long DrawTicks;
@@ -61,6 +63,18 @@ public sealed class Lights : IDisposable
     public void Identify(string id) { identify = id; identifyUntil = Environment.TickCount64 + 3600; wake.Set(); }
 
     void Run()
+    {
+        while (!stop)
+            try { Loop(); }
+            catch (Exception e)
+            {
+                // One scene that can't be drawn must not end the app. The lights keep their last colors until something changes.
+                current = leaving = null; scenes = null;
+                Trouble?.Invoke(e);
+                wake.WaitOne(1000);
+            }
+    }
+    void Loop()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double last = 0, due = 0, previewDue = 0, pictureDue = 0, sceneDue = 0;

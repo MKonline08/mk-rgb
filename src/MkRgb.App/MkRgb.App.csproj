@@ -12,7 +12,7 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1"/>
   </ItemGroup>
   <ItemGroup>
-    <Content Include="ui/**" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="ui/**;footage/**" CopyToOutputDirectory="PreserveNewest"/>
     <EmbeddedResource Include="Assets/mk-rgb.ico" LogicalName="mk-rgb.ico"/>
   </ItemGroup>
   <!-- The package also brings its WPF control, which would drag WPF in. -->

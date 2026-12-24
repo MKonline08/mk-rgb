@@ -67,7 +67,30 @@ public sealed class CoolingEngine
         _ => [new(30, 30), new(50, 45), new(70, 75), new(85, 100)]
     };
 }
-public record AutomationContext(DateTimeOffset Now, HashSet<string> Processes, Dictionary<string, double> Sensors, double Battery, bool AcPower, Dictionary<string, double> Events);
+/// <param name="Warm">Temperature rules that stay on although it is just under their limit.</param>
+public record AutomationContext(DateTimeOffset Now, HashSet<string> Processes, Dictionary<string, double> Sensors, double Battery, bool AcPower, Dictionary<string, double> Events, IReadOnlySet<string>? Warm = null);
+/// <summary>
+/// Keeps a temperature rule on until it has clearly been cooler for a while. A processor jumps by several degrees every
+/// second, and lights that jump along look broken.
+/// </summary>
+public sealed class Warmth
+{
+    const double Margin = 3;
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+    readonly Dictionary<string, DateTimeOffset> last = [];
+    public HashSet<string> Look(IEnumerable<AutomationRule> rules, IReadOnlyDictionary<string, double> sensors, DateTimeOffset now)
+    {
+        HashSet<string> warm = [];
+        foreach (var r in rules)
+        {
+            if (!r.Enabled || r.Trigger != TriggerKind.Temperature || !sensors.TryGetValue(r.Source, out var t)) { last.Remove(r.Id); continue; }
+            if (t >= r.Threshold || last.ContainsKey(r.Id) && t >= r.Threshold - Margin) last[r.Id] = now;
+            else if (last.TryGetValue(r.Id, out var at) && now - at > Patience) last.Remove(r.Id);
+            if (last.ContainsKey(r.Id)) warm.Add(r.Id);
+        }
+        return warm;
+    }
+}
 public static class Automations
 {
     public static string? Select(IEnumerable<AutomationRule> rules, AutomationContext c, DateTimeOffset? manualUntil = null)
@@ -80,7 +103,7 @@ public static class Automations
     public static bool Match(AutomationRule r, AutomationContext c) => r.Trigger switch
     {
         TriggerKind.Application => c.Processes.Contains(Path.GetFileNameWithoutExtension(r.Source)),
-        TriggerKind.Temperature => c.Sensors.TryGetValue(r.Source, out var t) && t >= r.Threshold,
+        TriggerKind.Temperature => c.Sensors.TryGetValue(r.Source, out var t) && (t >= r.Threshold || c.Warm?.Contains(r.Id) == true),
         TriggerKind.Battery => c.Battery >= 0 && c.Battery <= r.Threshold,
         TriggerKind.AcPower => c.AcPower == (r.Threshold != 0),
         TriggerKind.Event => c.Events.TryGetValue(r.Source, out var e) && e >= r.Threshold,

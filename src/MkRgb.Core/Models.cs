@@ -109,6 +109,24 @@ public record DeviceSetup
     /// <summary>Fans plugged into a header, so the 3D view can draw them.</summary>
     public Dictionary<string, int> Fans { get; set; } = [];
 }
+/// <summary>What one cooler's screen shows.</summary>
+public record ScreenSetup
+{
+    /// <summary>Empty leaves the screen to the cooler, so MK RGB sends it nothing.</summary>
+    public string Look { get; set; } = "";
+    /// <summary>Empty uses the colors the look comes with.</summary>
+    public List<string> Colors { get; set; } = [];
+    /// <summary>Follows the colors of the current scene instead.</summary>
+    public bool Match { get; set; }
+    public double Speed { get; set; } = .5;
+    public double Brightness { get; set; } = 1;
+    /// <summary>For a cooler that is mounted turned: 0, 90, 180 or 270 degrees.</summary>
+    public int Turn { get; set; }
+    /// <summary>Your own picture or GIF, as a file name in the app's own folder.</summary>
+    public string Picture { get; set; } = "";
+    /// <summary>The number of a screen you made yourself, for the look "own".</summary>
+    public string Design { get; set; } = "";
+}
 public record AutomationRule
 {
     public string Id { get; set; } = Layer.NewId();
@@ -135,6 +153,12 @@ public record AppSettings
     public string SceneId { get; set; } = "";
     public List<Scene> Scenes { get; set; } = [];
     public Dictionary<string, DeviceSetup> Devices { get; set; } = [];
+    /// <summary>Cooler screens by their USB number.</summary>
+    public Dictionary<string, ScreenSetup> Screens { get; set; } = [];
+    /// <summary>The screens you made yourself.</summary>
+    public List<ScreenDesign> Designs { get; set; } = [];
+    /// <summary>For the 3D view, when the cooler can't be recognized.</summary>
+    public bool LiquidCooler { get; set; }
     public bool LightsOn { get; set; } = true;
     public double Brightness { get; set; } = 1;
     public int Fps { get; set; } = 60;
@@ -168,21 +192,23 @@ public record AppSettings
     public bool PlaylistOn { get; set; }
     public bool ApiEnabled { get; set; }
     public int ApiPort { get; set; } = 19420;
-    public string ApiToken { get; set; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    public string ApiToken { get; set; } = NewToken();
+    public static string NewToken() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
     public Scene Current => Scenes.FirstOrDefault(s => s.Id == SceneId) ?? Scenes[0];
 }
 public static class Json
 {
     /// <summary>Pipe format, compatible with every service version.</summary>
     public static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, Converters = { new JsonStringEnumConverter() } };
-    /// <summary>Settings files and the interface.</summary>
-    public static readonly JsonSerializerOptions Ui = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, IgnoreReadOnlyProperties = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) } };
-    public static readonly JsonSerializerOptions File = new(Ui) { WriteIndented = true };
+    /// <summary>Reads settings files and what the interface sends. Nothing may be missing or of the wrong kind in those.</summary>
+    public static readonly JsonSerializerOptions Ui = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, IgnoreReadOnlyProperties = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals, RespectNullableAnnotations = true, Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, false) } };
+    /// <summary>Writes those files. Writing is never strict, because then one missing name would keep everything from being saved.</summary>
+    public static readonly JsonSerializerOptions File = new(Ui) { WriteIndented = true, RespectNullableAnnotations = false };
     /// <summary>Messages to the interface. Anonymous types only have read-only properties, so those must be kept.</summary>
-    public static readonly JsonSerializerOptions Reply = new(Ui) { IgnoreReadOnlyProperties = false };
+    public static readonly JsonSerializerOptions Reply = new(File) { WriteIndented = false, IgnoreReadOnlyProperties = false };
     public static string Write<T>(T value) => JsonSerializer.Serialize(value, Options);
     public static T Read<T>(string value) => JsonSerializer.Deserialize<T>(value, Options) ?? throw new InvalidDataException("Empty document.");
-    public static T Clone<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, Ui), Ui)!;
+    public static T Clone<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, File), Ui)!;
 }
 public static class SnapshotExtensions
 {

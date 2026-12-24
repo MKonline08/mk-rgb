@@ -1,6 +1,6 @@
 # Installation
 
-Get **MK-RGB-1.1.3-Setup.exe** from the Releases page and compare it with `SHA256SUMS.txt` if you like. The installer is not signed, so Windows may warn about it.
+Get **MK-RGB-1.3.1-Setup.exe** from the Releases page and compare it with `SHA256SUMS.txt` if you like. The installer is not signed, so Windows may warn about it.
 
 It installs:
 
@@ -10,9 +10,11 @@ It installs:
 
 The window uses WebView2, which is part of Windows 11 and most Windows 10 PCs.
 
+Save your work before updating. Setup closes running copies of MK RGB, including copies in the tray. Older versions may be forced to quit.
+
 ## Updating from 0.1
 
-Run the new Setup EXE. Your settings and sensor history are read once and never changed. These parts of 0.1 are not in this version: the node and timeline editors, lighting plugins, online presets, the desktop overlay, the button that closes other RGB apps, and the portable ZIP.
+Run the new Setup EXE. Your settings and sensor history are read once and never changed. These parts of 0.1 are not in this version: the node and timeline editors, lighting plugins, online presets, the desktop overlay, and the portable ZIP.
 
 ## Lights
 
@@ -27,6 +29,8 @@ A fan must pass a test before it can be controlled. A hot PC, a lost sensor or a
 Use Windows Settings. Your settings in `%LOCALAPPDATA%\MK RGB` and the PawnIO driver stay, because other programs may use the driver.
 
 ## Not tested yet
+
+- [cooler screens](cooler-screens.md) on physical devices
 
 - changing the speed of real fans with this version
 - music effects with real sound

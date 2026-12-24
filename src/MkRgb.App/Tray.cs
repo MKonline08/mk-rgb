@@ -1,3 +1,5 @@
+using Microsoft.Win32;
+
 namespace MkRgb.App;
 
 /// <summary>The tray icon, its menu and the global shortcuts. This is all that stays loaded while the window is closed.</summary>
@@ -25,8 +27,11 @@ public sealed class Tray : ApplicationContext
         Bind();
         // Starting MK RGB a second time opens the window of the first one.
         wait = ThreadPool.RegisterWaitForSingleObject(open, (_, _) => ui.BeginInvoke(Open), null, -1, false);
+        SystemEvents.SessionEnded += Leave;
         if (show) Open();
     }
+    /// <summary>Windows shuts down, or a new version is about to be installed. There may be no time for anything after saving.</summary>
+    void Leave(object? sender, SessionEndedEventArgs e) { studio.Save(); window?.Close(); ExitThread(); }
     void Bind() => ui.BeginInvoke(() => studio.ShortcutsTaken = keys.Use(studio.Shortcuts));
     void Fill(ContextMenuStrip menu)
     {
@@ -54,6 +59,7 @@ public sealed class Tray : ApplicationContext
     }
     protected override void ExitThreadCore()
     {
+        SystemEvents.SessionEnded -= Leave;
         wait.Unregister(null);
         icon.Visible = false;
         icon.Dispose();

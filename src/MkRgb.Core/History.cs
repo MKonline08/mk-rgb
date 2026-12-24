@@ -40,7 +40,7 @@ public sealed class History : IDisposable
             foreach (var n in File.ReadAllLines(NamesPath)) { indexes.TryAdd(n, names.Count); names.Add(n); }
         columns = [.. names.Select(_ => NewColumn())];
         Recover();
-        journal = new(JournalPath, FileMode.Create, FileAccess.Write, FileShare.Read, 1);
+        journal = SettingsStore.Patiently(() => new FileStream(JournalPath, FileMode.Create, FileAccess.Write, FileShare.Read, 1));
         ResetJournal();
     }
     static float[] NewColumn() { var c = new float[BlockTicks]; Array.Fill(c, float.NaN); return c; }
@@ -339,7 +339,7 @@ public sealed class History : IDisposable
     }
     static void Blocks(string file, Action<FileStream, long, int, int, int> visit)
     {
-        using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096);
+        using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
         Span<byte> h = stackalloc byte[HeaderSize];
         long at = 0;
         while (at + HeaderSize <= f.Length)
@@ -357,40 +357,81 @@ public sealed class History : IDisposable
             at += size;
         }
     }
-    /// <summary>Writes every reading as text: sensor, time, value.</summary>
-    public void Export(TextWriter to)
+    static readonly int[] steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+    /// <summary>
+    /// Writes a table for a spreadsheet: a row for every step in time and a column for every sensor. A long history gets
+    /// longer steps with averages, or no spreadsheet could open it. Recording goes on meanwhile.
+    /// </summary>
+    /// <param name="title">Turns the number of a sensor into the name above its column.</param>
+    public void Export(TextWriter to, Func<string, string>? title = null, int most = 20_000)
     {
-        lock (sync)
-        {
-            to.WriteLine("sensor,time_utc,value");
-            void Line(int c, long at, float v)
+        string[] heads; long[] lastTimes; float[][] lastColumns;
+        lock (sync) { heads = [.. names]; lastTimes = times[..ticks]; lastColumns = [.. columns.Select(c => c[..ticks])]; }
+        var files = Directory.GetFiles(folder, "????????.mkh").Order().ToArray();
+        // First only a look at the tables: which sensors have readings, and from when to when.
+        var used = new bool[heads.Length]; long first = long.MaxValue, last = 0;
+        void Span(long from, long until) { first = Math.Min(first, from); last = Math.Max(last, until); }
+        foreach (var file in files)
+            Blocks(file, (f, start, n, columnCount, clockSize) =>
             {
-                if (float.IsNaN(v)) return;
-                to.Write('"'); to.Write(names[c].Replace("\"", "\"\"")); to.Write("\",");
-                to.Write(DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ")); to.Write(',');
-                to.WriteLine(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+                var table = new byte[columnCount * EntrySize]; f.Position += clockSize; f.ReadExactly(table);
+                for (var c = 0; c < columnCount; c++) if (BinaryPrimitives.ReadUInt16LittleEndian(table.AsSpan(c * EntrySize)) is var k && k < used.Length) used[k] = true;
+                Span(start, start + n * 1000L);
+            });
+        for (var c = 0; c < lastColumns.Length; c++) used[c] |= lastColumns[c].Any(v => !float.IsNaN(v));
+        if (lastTimes.Length > 0) Span(lastTimes[0], lastTimes[^1]);
+        var show = Enumerable.Range(0, heads.Length).Where(c => used[c]).ToArray();
+        static string Cell(string text) => text.AsSpan().IndexOfAny(",\"\r\n") < 0 ? text : '"' + text.Replace("\"", "\"\"") + '"';
+        to.Write("Time"); foreach (var c in show) { to.Write(','); to.Write(Cell(title?.Invoke(heads[c]) ?? heads[c])); }
+        to.WriteLine();
+        var step = 1000L * steps.FirstOrDefault(x => (last - first) / 1000 / x < most, steps[^1]);
+        var sum = new double[heads.Length]; var count = new int[heads.Length]; long row = -1, seen = 0;
+        var text = new System.Text.StringBuilder();
+        void Row()
+        {
+            if (row >= 0 && show.Any(c => count[c] > 0))
+            {
+                text.Append(DateTimeOffset.FromUnixTimeMilliseconds(row * step).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"));
+                foreach (var c in show) { text.Append(','); if (count[c] > 0) text.Append((sum[c] / count[c]).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)); }
+                text.Append(Environment.NewLine);
             }
-            foreach (var file in Directory.GetFiles(folder, "*.mkh").Order())
-                Blocks(file, (f, start, n, columnCount, clockSize) =>
-                {
-                    var head = f.Position;
-                    var clock = new long[n]; var values = new float[n];
-                    ReadClock(f, head, clockSize, start, clock);
-                    var table = new byte[columnCount * EntrySize];
-                    f.ReadExactly(table);
-                    for (var c = 0; c < columnCount; c++)
-                    {
-                        var e = table.AsSpan(c * EntrySize);
-                        var data = new byte[BinaryPrimitives.ReadInt32LittleEndian(e[8..])];
-                        f.Position = head + clockSize + table.Length + BinaryPrimitives.ReadInt32LittleEndian(e[4..]);
-                        f.ReadExactly(data);
-                        DecodeColumn(e[2], data, values);
-                        for (var i = 0; i < n; i++) Line(BinaryPrimitives.ReadUInt16LittleEndian(e), clock[i], values[i]);
-                    }
-                });
-            for (var c = 0; c < columns.Length; c++)
-                for (var i = 0; i < ticks; i++) Line(c, times[i], columns[c][i]);
+            Array.Clear(sum); Array.Clear(count);
         }
+        void Take(ReadOnlySpan<long> clock, float[]?[] values)
+        {
+            for (var i = 0; i < clock.Length; i++)
+            {
+                // The open block may have been closed and written to its file a moment ago.
+                if (clock[i] <= seen) continue;
+                seen = clock[i];
+                if (clock[i] / step != row) { Row(); row = clock[i] / step; }
+                foreach (var c in show) if (c < values.Length && values[c] is { } v && !float.IsNaN(v[i])) { sum[c] += v[i]; count[c]++; }
+            }
+        }
+        foreach (var file in files)
+        {
+            Blocks(file, (f, start, n, columnCount, clockSize) =>
+            {
+                var head = f.Position; var clock = new long[n]; var values = new float[]?[heads.Length];
+                ReadClock(f, head, clockSize, start, clock);
+                var table = new byte[columnCount * EntrySize]; f.ReadExactly(table);
+                var body = f.Position;
+                for (var c = 0; c < columnCount; c++)
+                {
+                    var e = table.AsSpan(c * EntrySize);
+                    if (BinaryPrimitives.ReadUInt16LittleEndian(e) is var k && k >= heads.Length) continue;
+                    var data = new byte[BinaryPrimitives.ReadInt32LittleEndian(e[8..])];
+                    f.Position = body + BinaryPrimitives.ReadInt32LittleEndian(e[4..]); f.ReadExactly(data);
+                    DecodeColumn(e[2], data, values[k] = new float[n]);
+                }
+                Take(clock, values);
+            });
+            // Not inside the block above: a full drive must be reported, not taken for a damaged block.
+            to.Write(text); text.Clear();
+        }
+        Take(lastTimes, lastColumns);
+        Row();
+        to.Write(text);
     }
     public void Prune(int days, DateTime? now = null)
     {

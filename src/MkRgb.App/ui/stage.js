@@ -5,7 +5,7 @@ import { EffectComposer } from './lib/postprocessing/EffectComposer.js';
 import { RenderPass } from './lib/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './lib/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './lib/postprocessing/OutputPass.js';
-import { V, M, Kit, box, rod, blades, bladeGlow, fanBody, buildCase, buildGlass, buildBoard, buildCooler, buildStick, buildCard, cardStrip, buildMouse, MouseEdge, buildKeyboard, deskMaterial, print } from './pc.js';
+import { V, M, Kit, box, rod, blades, bladeGlow, fanBody, buildCase, buildGlass, buildBoard, buildCooler, buildLiquid, PUMP, RADIATOR, panelSize, buildHeadset, buildSpeaker, buildMicrophone, buildStick, buildCard, cardStrip, buildMouse, MouseEdge, buildKeyboard, deskMaterial, print } from './pc.js';
 
 const LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; });
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -41,11 +41,18 @@ class Circle extends THREE.Curve {
   constructor(r, ry = r, plane = 'xy') { super(); Object.assign(this, { r, ry, plane }); }
   getPoint(t, o = new THREE.Vector3()) { const a = Math.PI / 2 - t * Math.PI * 2, x = Math.cos(a) * this.r, y = Math.sin(a) * this.ry; return this.plane === 'xy' ? o.set(x, y, 0) : o.set(x, 0, -y); }
 }
+/** A square with soft corners, for coolers with a square screen. */
+class Frame extends THREE.Curve {
+  constructor(r, ry = r) { super(); Object.assign(this, { r, ry }); }
+  getPoint(t, o = new THREE.Vector3()) { const a = Math.PI / 2 - t * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), k = (Math.abs(c) ** 9 + Math.abs(s) ** 9) ** (-1 / 9); return o.set(c * k * this.r, s * k * this.ry, 0); }
+}
 const line = (...p) => p.length === 2 ? new THREE.LineCurve3(...p) : new THREE.CatmullRomCurve3(p);
 
 const FLIP = new THREE.Matrix4().makeScale(1, -1, 1), HALF = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
 const HOME = { yaw: .5, pitch: .15, dist: 11.6 };
 
+/** Lights that sit on fans, not on the cooler itself. Many fan hubs call themselves a cooler. */
+const onFans = z => /fan|header|channel|external/i.test(z.name ?? '') && !/pump|block|logo|ring/i.test(z.name ?? '');
 /** The part's own name, short enough to be printed on it. */
 const label = d => (d?.name ?? '').replace(/\(.*?\)|gaming|motherboard|graphics card|oc\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 26).toUpperCase();
 
@@ -77,6 +84,9 @@ export class Stage {
     this.wash = [-1.6, 1.6].map(x => { const l = new THREE.PointLight(0, 0, 9, 1.5); l.position.set(x, 3.2, -2.35); this.scene.add(l); return l; });
     this.room();
     this.ray = new THREE.Raycaster();
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.dead = true; });
+    // The graphics driver was restarted. Reflections and shadows are drawn only once, so they have to be made again.
+    canvas.addEventListener('webglcontextrestored', () => { this.sky.dispose(); this.studio(); this.renderer.shadowMap.needsUpdate = true; this.dead = false; this.fresh = true; });
     if (!bare) { this.input(); this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(canvas.parentElement); }
     this.loop = this.loop.bind(this);
   }
@@ -115,11 +125,14 @@ export class Stage {
     this.mirror.uMirror.value.copy(HALF).multiply(b.projectionMatrix).multiply(b.matrixWorldInverse);
     this.desk.visible = false; const r = this.renderer; r.setRenderTarget(this.glassy); r.clear(); r.render(this.scene, b); r.setRenderTarget(null); this.desk.visible = true;
   }
-  /** devices: [{id,type,ledCount,zones,start}], fans: {id:{zone:count}} */
-  build(devices, fans) {
-    const code = JSON.stringify([devices, fans]);
+  /**
+   * devices: [{id,type,ledCount,zones,start}], fans: {id:{zone:count}}
+   * rig: what else is known about this PC, {board,card,noCard,sticks,cooler:{name,liquid,screen:{round}}}. Whatever is missing gets a plain part.
+   */
+  build(devices, fans, rig = {}) {
+    const code = JSON.stringify([devices, fans, rig]);
     if (code === this.code) return; this.code = code;
-    this.clear(this.real); this.real.clear(); this.parts.clear(); this.tubes = []; this.spinners = []; this.boxes = []; this.fansUsed = 0;
+    this.clear(this.real); this.real.clear(); this.parts.clear(); this.tubes = []; this.spinners = []; this.boxes = []; this.fansUsed = 0; this.slots = new Set(); this.panel = null; const cool = rig.cooler ?? {}; this.ceiling = cool.liquid ? RADIATOR : 4.6;
     const pc = new THREE.Group(); this.real.add(pc); const kits = [], kit = g => {
       // Parts that sit straight in the picture are joined into one mesh per material, which is far less work to draw.
       if (!g.position.lengthSq() && g.quaternion.w === 1 && g.scale.x === 1) g = pc; let k = kits.find(k => k[0] === g); if (!k) kits.push(k = [g, new Kit()]); return k[1]; };
@@ -131,36 +144,51 @@ export class Stage {
     const part = (d, focus, dist, yaw = .42, pitch = .15) => { const g = new THREE.Group(); g.userData.device = d.id; this.parts.set(d.id, { group: g, focus, dist, yaw, pitch, start: d.start }); return g; };
     const glow = (group, d, tube, x = 0, y = 0, z = 0, power = 1) => { tube.mesh.position.set(x, y, z); tube.mesh.userData.own = true; group.add(tube.mesh); this.tubes.push({ tube, start: d.start, group, power }); return tube; };
 
+    const ring = (g, d, z, slots) => {
+      const n = Math.max(1, fans?.[d.id]?.[z.id] || (z.count <= 30 ? 1 : Math.round(z.count / 16))), each = z.count / n;
+      for (let i = 0; i < n; i++) { const a = Math.round(i * each), b = Math.round((i + 1) * each); if (b > a) this.fan(g, d, range(z.start + a, b - a), glow, null, slots); }
+    };
     // Motherboard: its own LEDs edge the cover, and each header lights the fans plugged into it.
-    const boards = of(0); buildBoard(kit(pc), pc, label(boards[0]) || 'MAINBOARD');
+    const boards = of(0); buildBoard(kit(pc), pc, label(boards[0]) || label({ name: rig.board }) || 'MAINBOARD');
     for (const d of boards) {
       const g = part(d, V(.35, 2.75, 0), 8, .4, .08); pc.add(g); solid(d, -2.25, 1.08, -1, .8, 4.62, -.85);
       let fixed = 0;
       for (const z of d.zones) {
         if (!z.count) continue;
         if (!z.resizable) { glow(g, d, new Tube(line(V(0, 0, 0), V(0, .92, 0)), range(z.start, z.count), .02), -1.79 - fixed * .06, 3.24, -.352, .7); fixed++; continue; }
-        const n = Math.max(1, fans?.[d.id]?.[z.id] || (z.count <= 30 ? 1 : Math.round(z.count / 16))), each = z.count / n;
-        for (let i = 0; i < n; i++) { const a = Math.round(i * each), b = Math.round((i + 1) * each); if (b > a) this.fan(g, d, range(z.start + a, b - a), glow); }
+        ring(g, d, z);
       }
     }
+    // Hubs that only run fans light the fans in the case.
+    const hubs = of(3).filter(d => d.zones.length && d.zones.every(onFans)), coolers = of(3).filter(d => !hubs.includes(d));
+    for (const d of hubs) { const g = part(d, V(.35, 2.75, 0), 8, .4, .08); pc.add(g); for (const z of d.zones) if (z.count) ring(g, d, z); }
     while (this.fansUsed < 3) this.fan(pc, null, [], glow);
     this.fan(pc, null, [], glow, new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(-2.28, 3.72, .38));
 
-    const sticks = of(1);
+    const sticks = of(1), slotted = Math.min(8, Math.max(sticks.length, rig.sticks ?? 0) || 2);
     sticks.slice(0, 8).forEach((d, i) => {
       // Two sticks sit in the second and fourth slot, as board makers ask for.
-      const x = .24 + (sticks.length <= 2 ? i * 2 + 1 : i) * .11, g = part(d, V(.4, 3.3, 0), 5, .5, .1); pc.add(g);
+      const x = .24 + (slotted <= 2 ? i * 2 + 1 : i) * .11, g = part(d, V(.4, 3.3, 0), 5, .5, .1); pc.add(g);
       buildStick(kit(g), g, x); solid(d, x - .05, 2.55, -.9, x + .05, 4.15, -.2);
       glow(g, d, new Tube(line(V(0, .73, 0), V(0, -.73, 0)), range(0, d.ledCount), .038), x, 3.35, -.258, .8);
     });
+    // Memory without lights is still in the PC.
+    for (let i = sticks.length; i < slotted; i++) buildStick(kit(pc), pc, .24 + (slotted <= 2 ? i * 2 + 1 : i) * .11);
     const cards = of(2);
-    for (let i = 0; i < Math.max(1, Math.min(2, cards.length)); i++) {
+    for (let i = 0; i < Math.max(rig.noCard ? 0 : 1, Math.min(2, cards.length)); i++) {
       const d = cards[i], g = d ? part(d, V(-.5, 1.85, .2), 6, .3, .16) : new THREE.Group(), y = 1.78 - i * .56; pc.add(g);
-      buildCard(kit(g), g, y, label(d) || 'GRAPHICS'); solid(d, -2.4, y - .27, -.85, 1, y + .28, .6);
+      buildCard(kit(g), g, y, label(d) || label({ name: rig.card }) || 'GRAPHICS'); solid(d, -2.4, y - .27, -.85, 1, y + .28, .6);
       if (d) glow(g, d, new Tube(line(...cardStrip(y)), range(0, d.ledCount), .028), 0, 0, 0, 1.1);
     }
-    let coolers = of(3);
-    {
+    if (cool.liquid) {
+      const d = coolers[0], g = d ? part(d, V(-.62, 3.5, .1), 5, .46, .1) : new THREE.Group(), round = cool.screen?.round ?? true, ratio = cool.screen ? cool.screen.width / cool.screen.height : 1, [w, h] = panelSize(round, ratio); pc.add(g);
+      this.panel = buildLiquid(kit(g), g, { screen: !!cool.screen, round, ratio, name: label(cool) }); solid(d ?? { id: 'cooler' }, -1.34, 2.94, -.86, -.38, 3.9, -.2);
+      // The pump keeps its own lights; the rest are on the fans under the radiator.
+      const own = d ? d.zones.filter(z => z.count && !onFans(z)).flatMap(z => range(z.start, z.count)) : [];
+      if (own.length) glow(g, d, new Tube(round ? new Circle(.462) : new Frame(w + .1, h + .1), own, .022, true, 96), PUMP.x, PUMP.y, PUMP.z - .05, 1.1);
+      for (const z of d?.zones ?? []) if (z.count && onFans(z)) ring(g, d, z, [6, 7, 8]);
+      for (const s of [6, 7, 8]) if (!this.slots.has(s)) this.fan(pc, null, [], glow, null, [s]);
+    } else {
       const d = coolers[0], g = d ? part(d, V(-.6, 3.4, .2), 5.4, .6) : new THREE.Group(); pc.add(g);
       const f = buildCooler(kit(g)); f.add(blades()); g.add(f); solid(d, -1.3, 2.7, -.85, -.15, 4.15, .9);
       if (d) glow(f, d, new Tube(new Circle(.555), range(0, d.ledCount), .04, true, 96), 0, 0, .1, 1.2);
@@ -181,9 +209,28 @@ export class Stage {
       solid(d, -1.45, 0, z0 - .7, 1.85, .3, z0 + .7);
       for (let r = 0; r < rows; r++) { const n = Math.min(per, d.ledCount - r * per); if (n > 0) glow(g, d, new Tube(line(V(-1.5, 0, 0), V(1.5, 0, 0)), range(r * per, n), .052), .2, .135, zs[r], .5); }
     }
+    // Beside the keyboard, from left to right: a headset, speakers, a microphone and a second pad with keys.
+    const desk = [[8, V(-2.6, 0, 2.55), .5, buildHeadset], [12, V(-3.35, 0, .35), .3, buildSpeaker], [16, V(3.25, 0, -.35), .5, buildMicrophone]], shown = new Set([0, 1, 2, 3, 5, 6]);
+    for (const [type, at, turn, make] of desk) {
+      const d = of(type)[0]; if (!d) continue; shown.add(type);
+      const g = part(d, V(at.x, .65, at.z), 4.4, turn * .6, .16), m = new THREE.Group(); this.real.add(g); g.add(m); m.position.copy(at); m.rotation.y = turn; const cups = make(kit(m)); solid(d, at.x - .6, 0, at.z - .4, at.x + .6, 1.4, at.z + .4);
+      if (cups) { const n = d.ledCount >> 1 || 1; cups.forEach((c, i) => { const leds = d.ledCount > 1 ? range(i ? n : 0, i ? d.ledCount - n : n) : range(0, d.ledCount); if (!leds.length) return; const t = glow(m, d, new Tube(new Circle(.15), leds, .016, true, 64), 0, 0, 0, .5); t.mesh.applyMatrix4(c); }); }
+      else if (type === 12) glow(m, d, new Tube(new Circle(.255), range(0, d.ledCount), .02, true, 96), 0, .42, .325, .8);
+      else glow(m, d, new Tube(new Circle(.143, .143, 'xz'), range(0, d.ledCount), .014, true, 72), 0, .665, 0, .5);
+    }
+    for (const d of of(7).slice(0, 1)) {
+      // A lit mouse pad lies under the mouse, or by itself where the mouse would be.
+      shown.add(7); const x = 3.7, z = 1.7, g = part(d, V(x, .1, z), 4.6, .4, .62); this.real.add(g); if (!of(6).length) { solid(d, x - 1.1, 0, z - 1.1, x + 1.1, .06, z + 1.1); kit(g).add(M.pad, box(2.1, .025, 2.1, .01, 2), x, .012, z); }
+      const t = glow(g, d, new Tube(new Frame(1.075), range(0, d.ledCount), .02, true, 160), x, .022, z, .6); t.mesh.rotation.x = -Math.PI / 2;
+    }
+    for (const d of of(18).slice(0, 1)) {
+      shown.add(18); const x = 2.3, z0 = 3.4, rows = 4, g = part(d, V(x, .1, z0), 4.2, .1, .62); this.real.add(g); const k = kit(g); solid(d, x - .5, 0, z0 - .5, x + .5, .3, z0 + .5);
+      k.add(M.blackAlu, box(.92, .12, .96, .035, 3), x, .09, z0).add(M.matte, box(.84, .02, .86, .01), x, .15, z0); for (let r = 0; r < rows; r++) for (let c = 0; c < 4; c++) k.add(M.plastic, box(.165, .1, .165, .02, 2), x - .3 + c * .2, .215, z0 - .3 + r * .2);
+      const per = Math.ceil(d.ledCount / rows); for (let r = 0; r < rows; r++) { const n = Math.min(per, d.ledCount - r * per); if (n > 0) glow(g, d, new Tube(line(V(-.4, 0, 0), V(.4, 0, 0)), range(r * per, n), .05), x, .135, z0 - .3 + r * .2, .4); }
+    }
     // Anything else becomes a light bar standing behind the PC, so no device is ever missing from the picture.
-    const known = new Set([0, 1, 2, 3, 5, 6]);
-    [...devices.filter(d => !known.has(d.type)), ...coolers.slice(1), ...cards.slice(2), ...sticks.slice(8)].forEach((d, i) => {
+    const seconds = devices.filter((d, i) => [7, 8, 12, 16, 18].includes(d.type) && devices.findIndex(x => x.type === d.type) !== i);
+    [...devices.filter(d => !shown.has(d.type)), ...seconds, ...coolers.slice(1), ...cards.slice(2), ...sticks.slice(8)].forEach((d, i) => {
       const g = part(d, V(-3.4 - i * .55, 1.6, -.6), 6.5, .1, .1); this.real.add(g); const x = -3.3 - i * .55;
       kit(g).add(M.blackAlu, box(.16, 3, .1, .03, 2), x, 1.55, -.7).add(M.shell, rod(.3, .05, 40), x, .03, -.7).add(M.steel, rod(.06, .1, 24), x, .08, -.7); solid(d, x - .2, 0, -.9, x + .2, 3.1, -.5);
       glow(g, d, new Tube(line(V(0, 0, 0), V(0, 2.8, 0)), range(0, d.ledCount), .05), x, .15, -.6, 1.2);
@@ -198,10 +245,12 @@ export class Stage {
     this.renderer.shadowMap.needsUpdate = true;
     if (this.last) this.show(this.last);
   }
-  fan(group, d, leds, glow, place) {
-    // Three beside the motherboard facing you, then the floor, then the ceiling.
+  fan(group, d, leds, glow, place, slots) {
+    // Three beside the motherboard facing you, then the floor, then the ceiling. Fans of a radiator ask for a place under it.
     const f = new THREE.Group(), m = place ?? new THREE.Matrix4();
-    if (!place) { const i = this.fansUsed++, k = (i - 3) % 6; if (i < 3) m.setPosition(1.72, 4.07 - i * 1.27, -.55); else m.makeRotationX(k < 3 ? -Math.PI / 2 : Math.PI / 2).setPosition(-1.6 + (k % 3) * 1.3, k < 3 ? 1.02 : 4.6, .38); }
+    if (!place) {
+      let i = slots?.find(s => !this.slots.has(s)); if (i == null) { while (this.fansUsed < 9 && this.slots.has(this.fansUsed)) this.fansUsed++; i = this.fansUsed++; } this.slots.add(i); const k = (i - 3) % 6; if (i < 3) m.setPosition(1.72, 4.07 - i * 1.27, -.55); else m.makeRotationX(k < 3 ? -Math.PI / 2 : Math.PI / 2).setPosition(-1.6 + (k % 3) * 1.3, k < 3 ? 1.02 : this.ceiling, .38);
+    }
     f.applyMatrix4(m); group.add(f); fanBody(this.kit(group), m);
     const tint = d ? bladeGlow() : undefined; f.add(blades(tint));
     if (d) { glow(f, d, new Tube(new Circle(.555), leds, .042, true, 96), 0, 0, .1, 1.3); this.tubes.at(-1).tint = tint; const b = new THREE.Box3(V(-.62, -.62, -.1), V(.62, .62, .14)).applyMatrix4(m); this.boxes.push({ id: d.id, box: b }); }
@@ -224,10 +273,16 @@ export class Stage {
     const m = Math.max(R, G, B, 1e-4); for (const l of this.wash) { l.color.setRGB(R / m, G / m, B / m); l.intensity = W ? m / W * 7 * (this.glow ?? 1) * this.lit : 0; }
     this.fresh = true;
   }
+  /** What the screen of the cooler shows right now. */
+  picture(image) {
+    if (!this.panel) return; const m = this.panel.material;
+    if (!m.map || m.map.image.width !== image.width) { m.map?.dispose(); const c = document.createElement('canvas'); c.width = image.width; c.height = image.height; m.map = new THREE.CanvasTexture(c); m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 4; m.needsUpdate = true; }
+    m.map.image.getContext('2d').drawImage(image, 0, 0); m.map.needsUpdate = true; this.fresh = true;
+  }
   select(id) { this.selected = id; const p = this.parts.get(id), v = this.view; const to = p ?? { ...HOME, focus: V(.35, 2.1, 0) };
     // Turns the short way round when you have been looking from behind.
     Object.assign(v, { yaw: to.yaw + Math.round((v.nowYaw - to.yaw) / (Math.PI * 2)) * Math.PI * 2, pitch: to.pitch, dist: to.dist, to: to.focus }); this.active(); }
-  active() { this.busy = performance.now() + 1600; }
+  active() { this.busy = performance.now() + 1600; if (this.timer) this.ask(); }
   input() {
     const c = this.canvas; let down = null;
     c.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, yaw: this.view.yaw, pitch: this.view.pitch, moved: false }; c.setPointerCapture(e.pointerId); });
@@ -240,8 +295,6 @@ export class Stage {
     c.addEventListener('pointercancel', () => down = null);
     c.addEventListener('pointerleave', () => { this.hovered = null; this.onHover(null); });
     c.addEventListener('wheel', e => { e.preventDefault(); this.view.dist = Math.max(2.4, Math.min(17, this.view.dist * Math.exp(e.deltaY * .0009))); this.active(); }, { passive: false });
-    c.addEventListener('webglcontextlost', e => { e.preventDefault(); this.dead = true; });
-    c.addEventListener('webglcontextrestored', () => { this.dead = false; });
   }
   hit(e) {
     const r = this.canvas.getBoundingClientRect(), w = r.width, h = r.height;
@@ -276,16 +329,21 @@ export class Stage {
     this.camera.lookAt(to); this.scene.fog.near = dist + 2; this.scene.fog.far = dist + 19; // the fog keeps its distance, however far the camera is
     this.camera.updateMatrixWorld(); this.wall.visible = this.camera.position.z > -3.3;
   }
-  start() { if (!this.running) { this.running = true; this.t = 0; this.due = 0; this.active(); requestAnimationFrame(this.loop); } }
-  stop() { this.running = false; }
+  start() { if (!this.running) { this.running = true; this.t = 0; this.due = 0; this.fresh = true; this.ask(); } }
+  // A hidden page keeps its next frame waiting, so it has to be taken back or every return would add another loop.
+  stop() { this.running = false; cancelAnimationFrame(this.frame); clearTimeout(this.timer); this.timer = 0; }
+  /** Asks for the next picture. For a slow one it sleeps first, because asking keeps the whole browser busy at the speed of the screen. */
+  ask(wait = 0) {
+    cancelAnimationFrame(this.frame); clearTimeout(this.timer); this.timer = 0;
+    if (wait > 12) this.timer = setTimeout(() => { this.timer = 0; this.frame = requestAnimationFrame(this.loop); }, wait - 6); else this.frame = requestAnimationFrame(this.loop);
+  }
   loop(now) {
     if (!this.running) return;
-    requestAnimationFrame(this.loop);
-    // Full speed while you move the view; otherwise no faster than the lights themselves.
+    // Fast while you move the view, but never above 175 pictures a second, which nobody can see. Otherwise no faster than the lights themselves.
     const gap = now - (this.t || now - 16), moving = now <= (this.busy ?? 0);
     // Steps of a fixed length, so 60 pictures a second stay 60 on a 144 or 210 Hz screen.
     const step = S.calm ? 1000 / 20 : now - (this.lightAt ?? 0) > 700 ? 1000 / 30 : 1000 / 60;
-    if (!moving) { if (now < this.due - 1) return; this.due = Math.max(this.due + step, now); } else this.due = now;
+    const late = moving ? gap >= 5.7 : now >= this.due - 1; if (late) this.due = moving ? now : Math.max(this.due + step, now); this.ask(moving || step < 20 ? 0 : this.due - now); if (!late) return;
     if (this.dead || (this.still && !this.fresh && now > (this.busy ?? 0))) return;
     this.t = now; this.fresh = false; this.draws = (this.draws ?? 0) + 1;
     const dt = Math.min(gap / 1000, .05), v = this.view, k = this.still ? 60 : 3.6;

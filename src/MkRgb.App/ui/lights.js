@@ -1,6 +1,7 @@
-import { S, on, call, run, h, icon, btn, slider, toggle, select, toast, menu, clone, deviceName, sensorName, effect, layerId, sceneNow, gradient, editing, dialog, reduced } from './core.js';
+import { S, on, call, run, h, icon, btn, slider, toggle, select, toast, menu, clone, deviceName, sensorName, effect, layerId, sceneNow, gradient, editing, dialog, reduced, seen } from './core.js';
 import { Stage } from './stage.js';
 import { unset, setUpAll } from './pages.js';
+import { cooler } from './screen.js';
 
 let stage, box, target = '', index = 0, color = 0, undo = [], redo = [], group = 'All', wheelOpen = true;
 const scene = () => sceneNow();
@@ -63,13 +64,14 @@ const remember = c => { const r = [c, ...S.settings.recentColors.filter(x => x.t
 function side() {
   const l = layer(), fx = effect(l.effect), uses = fx.uses, own = target && scene().own[target], d = S.devices.find(x => x.id === target);
   const k = p => target + l.id + p, put = (p, v) => edit(() => { layer()[p] = v; }, k(p));
-  const out = [];
+  const out = [], screen = d?.type === 3 && cooler() ? btn('Change its screen', () => location.hash = 'screen', { ic: 'screen' }) : null;
   if (target && !own) {
     out.push(h('div.stack.s', {}, h('h2', {}, d ? deviceName(d) : ''), h('p', {}, 'This follows the scene. Pick an effect below to give it its own look.')), btn('Show me which one this is', () => run('identify', { id: target }), { ic: 'flash' }));
-    return out;
+    if (screen) out.push(screen); return out;
   }
   out.push(h('div.row', {}, h('h2.grow.cut', {}, fx.name), box.undo, box.redo));
   if (own) out.push(h('div.row', {}, h('p.grow', {}, `Only on ${d ? deviceName(d) : 'this device'}`), btn('Follow scene', () => { edit(s => { delete s.own[target]; }, '', true); draw(); }, { cls: 'sm' })));
+  if (screen) out.push(screen);
   if (uses.includes('colors') || uses.includes('colors1')) {
     const one = uses.includes('colors1'); color = Math.min(color, l.colors.length - 1);
     const list = h('div.cols'), fill = () => list.replaceChildren(...(one ? l.colors.slice(0, 1) : l.colors).map((c, i) => h('button', { style: { '--c': c }, 'aria-label': `Color ${i + 1}, ${c}`, 'aria-pressed': i === color, onclick: () => { color = i; draw(); } })),
@@ -115,6 +117,7 @@ function layers(l, k, put) {
 function chips() {
   const chip = (id, name, own) => h('button.chip', { 'aria-pressed': target === id, 'data-id': id, onclick: () => pick(id) }, h('i'), name, own && h('em', {}, 'own look'));
   box.chips.replaceChildren(chip('', 'Everything'), ...S.devices.map(d => chip(d.id, deviceName(d), scene().own[d.id])));
+  if (S.rgb) paintChips(S.rgb); // A still picture sends no more frames that would color the new ones.
 }
 export function pick(id) { target = id ?? ''; index = 0; color = 0; if (target && !S.devices.some(d => d.id === target)) target = ''; stage?.select(target); draw(); }
 function tiles() {
@@ -139,6 +142,7 @@ function draw(force = true) {
 function waiting() {
   if (S.devices.length) return [];
   const looking = ['starting', 'scanning', 'waking'].includes(S.phase);
+  if (!looking && S.unlit?.length) return [h('div.card.stack', { style: { maxWidth: '380px' } }, h('h2', {}, 'All your lights are switched off'), h('p', {}, 'MK RGB found your devices, but they are turned off or not set up yet.'), h('div.row', {}, btn('Open Devices', () => location.hash = 'devices', { cls: 'go' })))];
   return [h('div.card.stack', { style: { maxWidth: '380px' } }, h('h2', {}, looking ? 'Looking for your lights…' : 'No lights found yet'), h('p', {}, looking ? 'The first look after starting your PC can take up to a minute.' : S.message), !looking && h('div.row', {}, btn('Look again', () => run('scan'), { ic: 'find', cls: 'go' }), btn('Get help', () => location.hash = 'devices')))];
 }
 export function mountLights(root) {
@@ -151,18 +155,18 @@ export function mountLights(root) {
   box.tabs = h('div.tabs', {}, ['All', 'Calm', 'Motion', 'Nature', 'Live'].map(g => h('button', { 'data-g': g, onclick: () => { group = g; tiles(); } }, g)));
   const dock = h('section.dock', { 'aria-label': 'Effects' }, box.tabs, box.fx);
   root.append(h('div.stage', {}, canvas), h('div.hud', {}, h('div.who', {}, h('div.title', {}, box.name), box.chips, box.todo, box.wait), box.side, dock), tip);
-  try { stage = new Stage(canvas, { onPick: id => pick(id), onHover: (id, x, y) => { const d = S.devices.find(d => d.id === id); tip.classList.toggle('on', !!d); if (d) { tip.textContent = deviceName(d); tip.style.left = x + 'px'; tip.style.top = y + 'px'; } } }); }
+  try { stage = new Stage(canvas, { onPick: id => id === 'cooler' ? cooler() && (location.hash = 'screen') : pick(id), onHover: (id, x, y) => { const d = id === 'cooler' ? S.rig?.cooler : S.devices.find(d => d.id === id); tip.classList.toggle('on', !!d); if (d) { tip.textContent = id === 'cooler' ? d.name : deviceName(d); tip.style.left = x + 'px'; tip.style.top = y + 'px'; } } }); }
   catch { stage = null; canvas.replaceWith(h('div.empty', {}, h('p', {}, 'The 3D view needs graphics acceleration. Everything else works without it.'))); }
   window.__stage = stage;
   if (stage) { stage.pad = { left: 0, right: 324, bottom: 190, top: 70 }; }
-  let lastChip = 0; const panels = new Panels();
-  const stops = [on('frame', p => { stage?.show(p); if (performance.now() - lastChip > 90) { lastChip = performance.now(); paintChips(p); } }), on('state', () => { sync(); draw(false); todo(); }), on('values', spin), on('preview', p => panels.show(p, box.fx))];
-  const seen = () => { const hidden = document.hidden; hidden ? stage?.stop() : stage?.start(); call('previews', { on: !hidden }).catch(() => { }); }; document.addEventListener('visibilitychange', seen);
-  sync(); draw(); todo(); stage?.resize(); stage?.select(target); if (S.rgb) { stage?.show(S.rgb); paintChips(S.rgb); } spin(); seen();
-  return () => { stops.forEach(f => f()); document.removeEventListener('visibilitychange', seen); stage?.dispose(); stage = box = null; call('previews', { on: false }).catch(() => { }); };
+  let lastChip = 0, chipTimer; const panels = new Panels();
+  const stops = [on('frame', p => { stage?.show(p); chipTimer ??= setTimeout(() => { chipTimer = null; lastChip = performance.now(); paintChips(S.rgb); }, 90 - (performance.now() - lastChip)); }), on('state', () => { sync(); draw(false); todo(); }), on('values', spin), on('preview', p => panels.show(p, box.fx)), on('cooler', p => stage?.picture(p)), on('seen', () => look())];
+  const look = () => { seen() ? stage?.start() : stage?.stop(); call('previews', { on: seen(), cooler: seen() }).catch(() => { }); };
+  sync(); draw(); todo(); stage?.resize(); stage?.select(target); if (S.rgb) { stage?.show(S.rgb); paintChips(S.rgb); } spin(); look();
+  return () => { stops.forEach(f => f()); clearTimeout(chipTimer); stage?.dispose(); stage = box = null; call('previews', { on: false, cooler: false }).catch(() => { }); };
 }
 /** Builds your own devices into a 3D view. */
-export const furnish = stage => stage.build(S.devices.map(({ id, name, type, ledCount, zones, start }) => ({ id, name, type, ledCount, zones: zones.map(({ id, start, count, resizable }) => ({ id, start, count, resizable })), start })), Object.fromEntries(Object.entries(S.settings.devices).map(([k, v]) => [k, v.fans ?? {}])));
+export const furnish = stage => stage.build(S.devices.map(({ id, name, type, ledCount, zones, start }) => ({ id, name, type, ledCount, zones: zones.map(({ id, name, start, count, resizable }) => ({ id, name, start, count, resizable })), start })), Object.fromEntries(Object.entries(S.settings.devices).map(([k, v]) => [k, v.fans ?? {}])), S.rig ?? {}) || S.screen && stage.panel && !stage.panel.material.map && stage.picture(S.screen);
 function sync() { if (!stage) return; stage.still = reduced(); furnish(stage); }
 function spin() { if (!stage) return; const v = S.sensors.filter(s => s.kind === 'fan').map(s => S.values[S.index.get(s.id)]).filter(v => v > 0); stage.spin = v.length ? Math.min(2, v.reduce((a, b) => a + b, 0) / v.length / 1100) : .8; }
 /** Effect tiles: small LED panels. One row is the effect right now, the rows after it are the moments before, so you see how it moves. */
