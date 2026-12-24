@@ -21,13 +21,27 @@ public sealed class Inputs(Signals live) : IDisposable
     long heard, retryAudio;
     Thread? screen;
     volatile bool screenOn;
+    volatile bool forLights, forScreen;
     public string? Problem { get; private set; }
 
+    /// <summary>The screen of a cooler shows music. It has its own thread, because the lights may be asleep.</summary>
+    public void Hear(bool on, float dt)
+    {
+        forScreen = on;
+        if (forLights) return;
+        Sound(on);
+        if (on) Smooth(dt);
+    }
     /// <summary>Called every frame by the render thread, so it must never wait: Windows can take long to open or close sound.</summary>
     public void Want(bool sound, bool picture)
     {
         if (picture && screen is null) { screenOn = true; screen = new(Capture) { IsBackground = true, Name = "Screen colors", Priority = ThreadPriority.BelowNormal }; screen.Start(); }
         if (!picture && screen != null) { screenOn = false; screen = null; }
+        forLights = sound;
+        Sound(sound || forScreen);
+    }
+    void Sound(bool sound)
+    {
         var on = audio != null;
         if (sound == on && !(on && audioLost)) return;
         if (sound && !on && Environment.TickCount64 < retryAudio) return;
@@ -156,7 +170,7 @@ public sealed class Inputs(Signals live) : IDisposable
             Array.Clear(live.Screen);
         }
     }
-    public void Dispose() => Want(false, false);
+    public void Dispose() { forScreen = false; Want(false, false); }
 
     [StructLayout(LayoutKind.Sequential)] struct BitmapInfo { public int Size, Width, Height; public short Planes, Bits; public int Compression, ImageSize, X, Y, Used, Important, Colors; }
     [DllImport("user32")] static extern nint GetDC(nint w);

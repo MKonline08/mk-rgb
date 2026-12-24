@@ -53,6 +53,15 @@ public sealed class SettingsTests : IDisposable
         Assert.Equal(JsonSerializer.Serialize(s, Json.Ui), JsonSerializer.Serialize(new SettingsStore(folder).Load(), Json.Ui));
     }
     [Fact]
+    public void ALookThatIsGoneCostsNothingElse()
+    {
+        var store = new SettingsStore(folder); var s = store.Load(); s.Brightness = .42; s.Screens["a"] = new() { Look = "reactor", Turn = 90 };
+        s.Designs = [new() { Id = "d", Name = "Mine", Items = [new() { Kind = "look", Look = "reactor" }, new() { Kind = "text", Text = "Hello" }] }]; store.Save(s);
+        var file = Path.Combine(folder, "studio.json"); File.WriteAllText(file, File.ReadAllText(file).Replace("\"reactor\"", "\"lava\""));
+        var again = new SettingsStore(folder); var b = again.Load();
+        Assert.Null(again.Problem); Assert.Equal(.42, b.Brightness); Assert.Equal(("", 90), (b.Screens["a"].Look, b.Screens["a"].Turn)); Assert.Equal(2, b.Designs[0].Items.Count); Assert.NotNull(ScreenLooks.Find(b.Designs[0].Items[0].Look)); again.Save(b);
+    }
+    [Fact]
     public void ADamagedFileIsKeptAndReported()
     {
         File.WriteAllText(Path.Combine(folder, "studio.json"), "{ not json");
@@ -178,6 +187,7 @@ public class LightsTests
 
 public class ApiTests
 {
+    const string Key = "0123456789ABCDEF0123456789ABCDEF";
     static async Task<int> Ask(int port, string request)
     {
         using var c = new TcpClient();
@@ -187,13 +197,13 @@ public class ApiTests
         var line = await r.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(8));
         return int.Parse(line!.Split(' ')[1]);
     }
-    static string Post(string path, string body, string token = "secret", string host = "127.0.0.1") => $"POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}";
+    static string Post(string path, string body, string token = Key, string host = "127.0.0.1") => $"POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}";
     [Fact]
     public async Task OnlyValidRequestsWithTheKeyGetThrough()
     {
         var got = new System.Collections.Concurrent.ConcurrentDictionary<string, double>();
         var scene = "";
-        var api = new EventApi(() => "secret", (n, v) => got[n] = v, s => scene = s == "missing" ? throw new InvalidOperationException() : s);
+        var api = new EventApi(() => Key, (n, v) => got[n] = v, s => scene = s == "missing" ? throw new InvalidOperationException() : s);
         using var server = new MiniServer(0, api.Handle);
         var p = server.Port;
         Assert.Equal(200, await Ask(p, Post("/v1/events", """{"name":"health","value":75}""")));
@@ -203,6 +213,9 @@ public class ApiTests
         Assert.Equal(403, await Ask(p, Post("/v1/events", """{"name":"armor","value":1}""", host: "evil.example")));
         Assert.Equal(400, await Ask(p, Post("/v1/events", "not json")));
         Assert.Equal(400, await Ask(p, Post("/v1/events", """{"name":"x","value":"y"}""")));
+        // Valid numbers, but far too large to draw anything with.
+        Assert.Equal(400, await Ask(p, Post("/v1/events", """{"name":"armor","value":1e999}""")));
+        Assert.Equal(200, await Ask(p, Post("/v1/cs2", "{\"auth\":{\"token\":\"" + Key + "\"},\"player\":{\"state\":{\"armor\":-1e999}}}")));
         Assert.Equal(200, await Ask(p, Post("/v1/scenes/My%20scene", "")));
         Assert.Equal("My scene", scene);
         Assert.Equal(404, await Ask(p, Post("/v1/scenes/missing", "")));
@@ -211,9 +224,21 @@ public class ApiTests
         Assert.Equal(400, await Ask(p, "nonsense\r\n\r\n"));
         Assert.Equal(413, await Ask(p, "POST /v1/events HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999\r\n\r\n"));
         Assert.Equal(431, await Ask(p, "POST / HTTP/1.1\r\nX: " + new string('a', 20000)));
-        Assert.Equal(200, await Ask(p, Post("/v1/cs2", """{"auth":{"token":"secret"},"player":{"state":{"health":33}}}""")));
+        Assert.Equal(200, await Ask(p, Post("/v1/cs2", "{\"auth\":{\"token\":\"" + Key + "\"},\"player\":{\"state\":{\"health\":33}}}")));
         Assert.Equal(33, got["health"]);
         Assert.Equal(401, await Ask(p, Post("/v1/cs2", """{"auth":{"token":"no"},"player":{"state":{"health":1}}}""")));
         Assert.False(got.ContainsKey("armor"));
+    }
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("short")]
+    public async Task AWeakKeyOpensNothing(string? key)
+    {
+        using var server = new MiniServer(0, new EventApi(() => key!, (_, _) => Assert.Fail("It got in"), _ => Assert.Fail("It got in")).Handle);
+        foreach (var given in new[] { "", "short", key ?? "null" }) Assert.Equal(401, await Ask(server.Port, Post("/v1/events", """{"name":"health","value":1}""", given)));
+        Assert.Equal(401, await Ask(server.Port, "POST /v1/events HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{}"));
+        Assert.Equal(401, await Ask(server.Port, Post("/v1/cs2", """{"player":{"state":{"health":1}}}""")));
+        Assert.Equal(401, await Ask(server.Port, Post("/v1/cs2", """{"auth":{"token":""},"player":{"state":{"health":1}}}""")));
     }
 }

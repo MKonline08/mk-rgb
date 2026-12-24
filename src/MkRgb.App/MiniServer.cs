@@ -93,7 +93,10 @@ public sealed class MiniServer : IDisposable
 /// <summary>Lets games and scripts on this PC drive the lights. Needs the secret token; can never touch fans.</summary>
 public sealed class EventApi(Func<string> token, Action<string, double> publish, Action<string> useScene)
 {
-    bool Allowed(string? given) => given != null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(token()));
+    // A key that is missing or short enough to guess opens nothing.
+    bool Allowed(string? given) => given != null && token() is { Length: >= 32 } key && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(key));
+    /// <summary>A number such as 1e999 is valid text but means endless, and lights can't be drawn with that.</summary>
+    static double? Number(JsonElement? e) => e is { ValueKind: JsonValueKind.Number } n && n.TryGetDouble(out var v) && double.IsFinite(v) ? v : null;
     public Task<Reply?> Handle(Request q)
     {
         if (q.Method != "POST") return Done(404);
@@ -104,8 +107,8 @@ public sealed class EventApi(Func<string> token, Action<string, double> publish,
         {
             using var d = JsonDocument.Parse(q.Body);
             var name = d.RootElement.GetProperty2("name")?.GetString();
-            if (string.IsNullOrWhiteSpace(name) || name.Length > 80 || d.RootElement.GetProperty2("value") is not { ValueKind: JsonValueKind.Number } v) return Done(400);
-            publish(name, v.GetDouble());
+            if (string.IsNullOrWhiteSpace(name) || name.Length > 80 || Number(d.RootElement.GetProperty2("value")) is not { } v) return Done(400);
+            publish(name, v);
             return Done(200);
         }
         foreach (var start in new[] { "/v1/scenes/", "/v1/profiles/" })
@@ -122,10 +125,10 @@ public sealed class EventApi(Func<string> token, Action<string, double> publish,
         if (root.GetProperty2("player") is { } player)
         {
             foreach (var name in new[] { "health", "armor", "flashed", "burning" })
-                if (player.GetProperty2("state")?.GetProperty2(name) is { ValueKind: JsonValueKind.Number } n) publish(name, n.GetDouble());
+                if (Number(player.GetProperty2("state")?.GetProperty2(name)) is { } n) publish(name, n);
             if (player.GetProperty2("weapons") is { ValueKind: JsonValueKind.Object } weapons)
                 foreach (var w in weapons.EnumerateObject())
-                    if (w.Value.GetProperty2("state")?.GetString() == "active" && w.Value.GetProperty2("ammo_clip") is { ValueKind: JsonValueKind.Number } ammo) publish("ammo", ammo.GetDouble());
+                    if (w.Value.GetProperty2("state")?.GetString() == "active" && Number(w.Value.GetProperty2("ammo_clip")) is { } ammo) publish("ammo", ammo);
         }
         if (root.GetProperty2("round")?.GetProperty2("phase") is { } phase) publish("round_live", phase.GetString() == "live" ? 100 : 0);
         return Done(200);

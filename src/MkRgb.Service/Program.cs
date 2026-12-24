@@ -35,8 +35,8 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
     string PoliciesPath => Path.Combine(Paths.MachineData, "cooling.json");
     protected override async Task ExecuteAsync(CancellationToken token)
     {
-        Directory.CreateDirectory(Paths.MachineData);
-        if (!owner.ReadOnly) ProtectFolder();
+        if (owner.ReadOnly) Directory.CreateDirectory(Paths.MachineData);
+        else if (SafeFolder.Secure(Paths.MachineData) is { } aside) log.LogWarning("The data folder was not made by MK RGB, so it is not used. It was moved to {Folder}", aside);
         try
         {
             if (File.Exists(PoliciesPath))
@@ -105,14 +105,6 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             sensors.Dispose();
         }
     }
-    static void ProtectFolder()
-    {
-        var directorySecurity = new DirectorySecurity();
-        directorySecurity.SetAccessRuleProtection(true, false);
-        foreach (var sid in new[] { "S-1-5-18", "S-1-5-32-544" })
-            directorySecurity.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        new DirectoryInfo(Paths.MachineData).SetAccessControl(directorySecurity);
-    }
     async Task Listen(CancellationToken token)
     {
         while (!token.IsCancellationRequested)
@@ -124,6 +116,8 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             // Every request is still validated by the service's own safety rules.
             foreach (var sid in new[] { owner.Sid, "S-1-5-4", "S-1-5-18", "S-1-5-32-544" }.Distinct())
                 acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid), sid == "S-1-5-18" || owner.ReadOnly && sid == owner.Sid ? PipeAccessRights.FullControl : PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            // Pipes can be reached over the network too. This one is only for this PC.
+            acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"), PipeAccessRights.FullControl, AccessControlType.Deny));
             NamedPipeServerStream? pipe = null;
             try
             {
@@ -142,13 +136,15 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
     {
         await using var owned = pipe;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        timeout.CancelAfter(TimeSpan.FromMinutes(3));
+        // Whoever connects has to say something soon. Otherwise a few silent programs could keep everybody else out.
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         try
         {
             var request = Json.Read<RpcRequest>(await Framing.Read(pipe, token));
             if (request.Version != 1)
                 throw new InvalidDataException("Unsupported API version.");
+            timeout.CancelAfter(request.Method is "startRgb" or "calibrate" ? TimeSpan.FromMinutes(3) : TimeSpan.FromSeconds(20));
             object result;
             if (request.Method == "startRgb" && !owner.ReadOnly)
             {
@@ -181,7 +177,9 @@ sealed class HardwareService(Owner owner, ILogger<HardwareService> log) : Backgr
             log.LogWarning("RPC: {Message}", e.Message);
             try
             {
-                await Framing.Write(pipe, Json.Write(new RpcResponse(false, "", e.Message)), stop);
+                using var brief = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                brief.CancelAfter(TimeSpan.FromSeconds(2));
+                await Framing.Write(pipe, Json.Write(new RpcResponse(false, "", e.Message)), brief.Token);
             }
             catch (IOException) { }
             catch (OperationCanceledException) { }

@@ -1,7 +1,7 @@
 param(
     [string]$Dotnet = 'dotnet',
     [string]$Wix = 'wix',
-    [string]$Version = '1.1.3',
+    [string]$Version = ([xml](Get-Content -Raw (Join-Path (Split-Path $PSScriptRoot -Parent) 'Directory.Build.props'))).SelectSingleNode('//Version').InnerText,
     [switch]$NoSources
 )
 $ErrorActionPreference = 'Stop'
@@ -87,6 +87,19 @@ $source = @"
     <MajorUpgrade DowngradeErrorMessage="A newer MK RGB version is already installed." Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
     <!-- Always write our own files. Otherwise Windows skips any the old version has a newer copy of, then removes that copy. -->
     <Property Id="REINSTALLMODE" Value="amus" />
+    <!-- MK RGB keeps running next to the clock. It is closed before Windows looks which files are in use, so an update never needs a restart.
+         It is asked the way Windows does at a shutdown, and then saves and ends. Versions up to 1.3.0 don't listen to that, so those are ended. -->
+    <util:CloseApplication Id="CloseMkRgb" Target="MK RGB.exe" EndSessionMessage="yes" RebootPrompt="no" Timeout="8" />
+    <SetProperty Action="SetEndMkRgb" Id="WixSilentExecCmdLine" Value="&quot;[System64Folder]taskkill.exe&quot; /f /im &quot;MK RGB.exe&quot;" Before="EndMkRgb" Sequence="execute" />
+    <CustomAction Id="EndMkRgb" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="immediate" Return="ignore" />
+    <!-- Uninstalling also takes back "Start with Windows". An update leaves it alone. -->
+    <SetProperty Action="SetForgetStart" Id="WixSilentExecCmdLine" Value="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v &quot;MK RGB&quot; /f" Before="ForgetStart" Sequence="execute" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    <CustomAction Id="ForgetStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="override Wix4CloseApplications_X64" Before="EndMkRgb" />
+      <Custom Action="EndMkRgb" Before="InstallValidate" />
+      <Custom Action="ForgetStart" Before="InstallFinalize" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="MK RGB">$tree</Directory></StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />

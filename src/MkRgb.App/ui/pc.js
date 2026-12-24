@@ -285,6 +285,68 @@ export function buildCooler(k) {
   return f;
 }
 
+// ---- Liquid cooler: a pump with or without a screen, two tubes and a radiator under the ceiling ---------------------
+export const PUMP = V(-.86, 3.42, -.25), RADIATOR = 4.29;
+const roundBox = (w, h, r) => { const s = new THREE.Shape(), a = w / 2, b = h / 2; s.moveTo(-a + r, -b); s.lineTo(a - r, -b); s.absarc(a - r, -b + r, r, -H, 0); s.lineTo(a, b - r); s.absarc(a - r, b - r, r, 0, H); s.lineTo(-a + r, b); s.absarc(-a + r, b - r, r, H, Math.PI); s.lineTo(-a, -b + r); s.absarc(-a + r, -b + r, r, Math.PI, H * 3); return s; };
+/** Half the width and height of a cooler's screen. `ratio` is its width divided by its height. */
+export const panelSize = (round, ratio = 1) => round ? [.365, .365] : ratio > 1.05 ? [Math.min(.34 * ratio, .62), Math.min(.34 * ratio, .62) / ratio] : [.35, .35];
+/** What the screen shows, on a flat shape in its own outline. */
+function display(round, a, b) {
+  const g = new THREE.ShapeGeometry(round ? new THREE.Shape().absarc(0, 0, a, 0, TAU) : roundBox(a * 2, b * 2, .05), 48), p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / a / 2 + .5, p.getY(i) / b / 2 + .5); return g;
+}
+export function buildLiquid(k, group, { screen, round = true, ratio = 1, name = '' }) {
+  const { x, y, z } = PUMP, [a, b] = panelSize(round, ratio), shape = (grow, d, e = .02) => round ? facing(.365 + grow, d, 72) : plate(roundBox((a + grow) * 2, (b + grow) * 2, .11), d, e);
+  // Cold plate, bracket and pump housing
+  k.add(M.copper, box(.52, .52, .06, .01), x, y, -.86).add(M.blackAlu, plate([[-.62, -.1], [-.48, -.24], [.48, -.24], [.62, -.1], [.62, .1], [.48, .24], [-.48, .24], [-.62, .1]], .05, .01), x, y, -.8);
+  for (const s of [-.53, .53]) k.add(M.steel, facing(.05, .12, 14), x + s, y, -.74).screw(x + s, y, -.67, .05);
+  k.add(M.plastic, round ? facing(.43, .3, 72) : plate(roundBox(.86, .86, .11), .3, .02), x, y, -.64).add(M.blackAlu, shape(.085, .16), x, y, -.42).add(M.gloss, shape(.075, .05, .01), x, y, z - .035);
+  if (round) for (let i = 0; i < 28; i++) { const t = i / 28 * TAU; k.add(M.matte, box(.012, .02, .24, .003), x + Math.cos(t) * .432, y + Math.sin(t) * .432, -.64, 0, 0, t); }
+  let panel;
+  if (screen) {
+    k.add(M.matte, round ? new THREE.TorusGeometry(.385, .014, 8, 72) : plate(roundBox(a * 2 + .09, b * 2 + .09, .07), .012, .003, [new THREE.Path(roundBox(a * 2, b * 2, .05).getPoints(12))]), x, y, z - .006);
+    panel = new THREE.Mesh(display(round, a, b), new THREE.MeshBasicMaterial({ color: 0xc8c8c8 })); panel.position.set(x, y, z - .003); panel.userData.own = true; group.add(panel);
+  } else k.add(M.darkAlu, facing(.31, .02, 64), x, y, z - .004).add(M.gloss, facing(.18, .012, 48), x, y, z + .008);
+  // Radiator: core, two tanks and side rails with the name on them
+  const top = 4.565, z0 = .38, left = -2.24, right = 1.64, mid = (left + right) / 2, w = right - left;
+  for (let i = 0; i < 96; i++) k.add(M.fin, box(.006, .2, 1.08, 0), left + .02 + i * (w - .04) / 95, top, z0);
+  for (let i = 0; i < 9; i++) k.add(M.matte, box(w, .2, .022, 0), mid, top, z0 - .52 + i * .13);
+  for (const s of [-1, 1]) k.add(M.blackAlu, box(w + .02, .27, .035, .008), mid, top, z0 + s * .592);
+  k.add(M.blackAlu, box(.13, .27, 1.2, .03, 3), left - .06, top, z0).add(M.blackAlu, box(.2, .27, 1.2, .04, 3), right + .1, top, z0);
+  for (let i = 0; i < 6; i++) k.screw(left + .12 + i * (w - .24) / 5, top + .08, z0 + .612, .022);
+  if (name) print(group, name, 1.5, .15, mid - 1, top - .02, z0 + .6115, { size: .8, color: '#b5b1ba' });
+  // Fittings and sleeved tubes
+  for (const [dy, end, bend] of [[.14, .56, .44], [-.14, .3, .2]]) {
+    k.add(M.steel, once('fit', () => rod(.066, .1, 24).clone().rotateZ(H)), x + .46, y + dy, -.52).add(M.steel, rod(.066, .08, 24), right + .1, top - .165, end).add(M.gloss, rod(.075, .05, 24), right + .1, top - .22, end);
+    k.add(M.sleeve, pipe([V(x + .5, y + dy, -.52), V(x + .68, y + dy + .01, -.46), V(.18, y + dy + .1, -.04), V(.75, y + dy + .24, bend), V(1.36, y + .5 + dy * .5, end + .04), V(right + .08, top - .34, end), V(right + .1, top - .2, end)], .058, 72, 14));
+  }
+  return panel;
+}
+
+// ---- Things that stand on the desk ------------------------------------------------------------------------------
+/** A headset on its stand. Returns where the lights of each ear cup go. */
+export function buildHeadset(k) {
+  k.add(M.blackAlu, rod(.4, .05, 56), 0, .035, 0).add(M.rubber, rod(.37, .02, 48), 0, .01, 0).add(M.steel, rod(.03, 1.28, 20), 0, .68, -.02).add(M.blackAlu, box(.34, .06, .2, .028, 3), 0, 1.33, 0);
+  const band = (r, t, m, from = 0) => k.add(m, once(`arc${r}${t}${from}`, () => new THREE.TorusGeometry(r, t, 12, 56, Math.PI - from * 2).rotateZ(from)), 0, .98, 0);
+  band(.44, .034, M.plastic); band(.405, .036, M.rubber, .5);
+  for (const s of [-1, 1]) {
+    k.add(M.darkAlu, box(.035, .26, .07, .012), s * .445, .92, 0).add(M.plastic, once('cup', () => rod(.215, .1, 48).clone().rotateZ(H)), s * .455, .74, 0).add(M.gloss, once('cupface', () => rod(.18, .012, 48).clone().rotateZ(H)), s * .508, .74, 0)
+      .add(M.rubber, once('cushion', () => new THREE.TorusGeometry(.155, .058, 12, 40).rotateY(H)), s * .375, .74, 0);
+    if (s < 0) k.add(M.sleeve, pipe([V(-.45, .56, .06), V(-.47, .5, .22), V(-.5, .44, .42), V(-.44, .42, .52)], .013, 20, 8)).add(M.rubber, box(.07, .05, .05, .02, 3), -.42, .42, .54);
+  }
+  return [-1, 1].map(s => new THREE.Matrix4().makeRotationY(s * H).setPosition(s * .518, .74, 0));
+}
+export function buildSpeaker(k) {
+  k.add(M.shell, box(.62, 1.16, .62, .04, 3), 0, .62, 0).add(M.gloss, box(.56, 1.09, .02, .03, 2), 0, .625, .308).add(M.rubber, box(.5, .04, .5, .01), 0, .022, 0);
+  for (const [y, r] of [[.42, .215], [.89, .115]]) k.add(M.darkAlu, new THREE.TorusGeometry(r, .018, 10, 56), 0, y, .322).add(M.rubber, new THREE.TorusGeometry(r * .82, r * .13, 10, 48), 0, y, .318).add(M.matte, facing(r * .74, .012, 48), 0, y, .316).add(M.plastic, once('dome' + r, () => new THREE.SphereGeometry(r * .3, 28, 14, 0, TAU, 0, H).rotateX(H)), 0, y, .32);
+  for (const x of [-.24, .24]) for (const y of [.13, 1.12]) k.screw(x, y, .32, .018);
+}
+export function buildMicrophone(k) {
+  k.add(M.blackAlu, rod(.24, .05, 48), 0, .035, 0).add(M.rubber, rod(.22, .02, 40), 0, .01, 0).add(M.steel, rod(.022, .3, 16), 0, .2, 0).add(M.plastic, rod(.13, .3, 48), 0, .5, 0).add(M.blackAlu, rod(.134, .035, 48), 0, .665, 0);
+  k.add(M.mesh, rod(.127, .2, 48), 0, .775, 0).add(M.matte, rod(.1, .2, 32), 0, .775, 0).add(M.mesh, once('grille', () => new THREE.SphereGeometry(.127, 40, 14, 0, TAU, 0, H)), 0, .875, 0).add(M.matte, once('core', () => new THREE.SphereGeometry(.1, 24, 10, 0, TAU, 0, H)), 0, .875, 0);
+  k.add(M.steel, facing(.03, .02, 24), 0, .52, .13); for (const s of [-1, 1]) k.add(M.darkAlu, once('hinge', () => rod(.035, .05, 20).clone().rotateZ(H)), s * .15, .48, 0);
+}
+
 // ---- Memory and graphics card ---------------------------------------------------------------------------------
 const spreader = plate([[-.77, 0], [.77, 0], [.77, .36], [.7, .46], [.34, .46], [.27, .4], [-.2, .4], [-.3, .5], [-.77, .5]], .078, .008);
 const stickFrame = new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0));
