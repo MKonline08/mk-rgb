@@ -13,7 +13,12 @@ public sealed class StudioTests : IDisposable
     readonly Studio studio;
     readonly SimulatedRgb hub = new([new("a", "A", "", Capability.Rgb, 12, [new("0", "Ring", 0, 12)], "", true, 0)]);
     public StudioTests() => studio = new(hub, "0B05:1AA2");
-    public void Dispose() { studio.Dispose(); Directory.Delete(folder, true); }
+    public void Dispose()
+    {
+        studio.Dispose();
+        Assert.True(SpinWait.SpinUntil(() => !Footage.IsPreparing, TimeSpan.FromSeconds(60)), "Video preparation did not finish");
+        Directory.Delete(folder, true);
+    }
     string Saved => Path.Combine(folder, "studio.json");
     static async Task Until(Func<bool> done, string what) { for (var i = 0; i < 300 && !done(); i++) await Task.Delay(20); Assert.True(done(), what); }
     async Task<JsonNode> Raw(string m, object? a) => JsonNode.Parse((await studio.Call(JsonSerializer.Serialize(new { id = 5, m, a = a ?? new { } }, Json.Reply)))[1..])!;

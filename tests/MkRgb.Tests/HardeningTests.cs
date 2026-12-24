@@ -224,7 +224,13 @@ public class RobustTests
             Assert.True(File.Exists(Path.Combine(aside!, "OpenRGB", "plugin.dll"))); Assert.Empty(Directory.GetFileSystemEntries(path));
             // So is a link that leads somewhere else.
             Directory.Delete(path); Assert.Equal(0, Link(path, aside!));
-            Assert.NotNull(SafeFolder.Secure(path)); Assert.Empty(Directory.GetFileSystemEntries(path)); Assert.True(File.Exists(Path.Combine(aside!, "OpenRGB", "plugin.dll")));
+            var movedLink = SafeFolder.Secure(path);
+            Assert.NotNull(movedLink);
+            Assert.True(File.GetAttributes(movedLink).HasFlag(FileAttributes.ReparsePoint));
+            // Remove the junction itself before recursive cleanup can remove its target.
+            Directory.Delete(movedLink);
+            Assert.Empty(Directory.GetFileSystemEntries(path));
+            Assert.True(File.Exists(Path.Combine(aside!, "OpenRGB", "plugin.dll")));
         }
         finally { Directory.Delete(root, true); }
     }

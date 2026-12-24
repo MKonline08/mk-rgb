@@ -14,6 +14,8 @@ public static class Footage
     static readonly List<string> wanted = [];
     static readonly HashSet<string> broken = [];
     static bool working;
+    // A host that owns a temporary data folder must wait for the last cache write before removing it.
+    public static bool IsPreparing { get { lock (wanted) return working; } }
     static int version;
     /// <summary>Goes up when a video became ready or failed, so whoever still shows a stand-in asks again.</summary>
     public static int Version => Volatile.Read(ref version);
