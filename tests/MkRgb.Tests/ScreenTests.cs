@@ -124,7 +124,10 @@ public class ScreenTests
         screens.Watch(false, false);
         Show("reactor");
         Assert.True(SpinWait.SpinUntil(() => link?.Shown > 8, 4000)); // It moves although nobody looks at the window.
-        Show("clock");
+        var previous = link!.Last;
+        Assert.NotNull(ScreenLooks.Find("gauge"));
+        Show("gauge");
+        Assert.True(SpinWait.SpinUntil(() => !ReferenceEquals(previous, link.Last), 2000));
         Show("reactor", dark: true); // The lights went off.
         Thread.Sleep(300);
         using (var b = new Bitmap(new MemoryStream(link!.Last))) Assert.True(Look(b).Bright < 12);
