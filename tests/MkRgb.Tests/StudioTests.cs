@@ -6,18 +6,28 @@ using MkRgb.Hardware;
 
 namespace MkRgb.Tests;
 
+// Studio temporarily changes a process-wide path shared by the video and settings code.
+[CollectionDefinition("Studio data", DisableParallelization = true)]
+public sealed class StudioDataCollection { }
+
 /// <summary>The whole engine with pretend lights, asked the way the interface asks it.</summary>
+[Collection("Studio data")]
 public sealed class StudioTests : IDisposable
 {
+    readonly string previousFolder = Paths.UserData;
     readonly string folder = Paths.UserData = Directory.CreateTempSubdirectory("mk-rgb-studio-").FullName;
     readonly Studio studio;
     readonly SimulatedRgb hub = new([new("a", "A", "", Capability.Rgb, 12, [new("0", "Ring", 0, 12)], "", true, 0)]);
     public StudioTests() => studio = new(hub, "0B05:1AA2");
     public void Dispose()
     {
-        studio.Dispose();
-        Assert.True(SpinWait.SpinUntil(() => !Footage.IsPreparing, TimeSpan.FromSeconds(60)), "Video preparation did not finish");
-        Directory.Delete(folder, true);
+        try
+        {
+            studio.Dispose();
+            Assert.True(SpinWait.SpinUntil(() => !Footage.IsPreparing, TimeSpan.FromSeconds(60)), "Video preparation did not finish");
+            Directory.Delete(folder, true);
+        }
+        finally { Paths.UserData = previousFolder; }
     }
     string Saved => Path.Combine(folder, "studio.json");
     static async Task Until(Func<bool> done, string what) { for (var i = 0; i < 300 && !done(); i++) await Task.Delay(20); Assert.True(done(), what); }
